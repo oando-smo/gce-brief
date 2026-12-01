@@ -129,7 +129,6 @@
   // Report tabs. The key is filtered into the report's Nav table, which opens that tab of the master visual
   var TABS = [["ov","Overview"],["sp","Share Price"],["pr","Production"],["fx","FX & Rates"],["oil","Oil Price"],["wl","Wells"],["fi","Finance"],["db","Debt"],["od","Outlook"]];
   var EVERY_MINUTES = 20;
-  var KEEP_LOADED = 4;          // tabs kept loaded for instant switching
   var FORCE = "";      // "" = pick by device, or "desktop" / "mobile"
 
   function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } }
@@ -146,14 +145,13 @@
     var touch = window.matchMedia && window.matchMedia("(pointer:coarse)").matches;
     return shortSide <= 600 && touch;
   }
+  // Every fresh open picks the view by device (no memory of the last session).
   // Chrome on Android hides the phone model in the user agent, so ask for it separately
   function detectView() {
     var q = "";
     try { q = new URLSearchParams(location.search).get("view") || ""; } catch (e) {}
     if (q === "desktop" || q === "mobile") return Promise.resolve(q);
     if (FORCE === "desktop" || FORCE === "mobile") return Promise.resolve(FORCE);
-    var saved = store("gce-view");
-    if (saved === "desktop" || saved === "mobile") return Promise.resolve(saved);
     var guess = phoneByUA() ? "mobile" : "desktop";
     var uad = navigator.userAgentData;
     if (guess === "mobile" && uad && uad.getHighEntropyValues) {
@@ -164,10 +162,10 @@
     return Promise.resolve(guess);
   }
 
+  // Every fresh open starts on Overview
   var VIEW = "desktop", TAB = "ov";
-  var hashTab = (location.hash || "").replace("#", "");
-  TAB = TABS.some(function (t) { return t[0] === hashTab; }) ? hashTab : (store("gce-tab") || "ov");
-  if (!TABS.some(function (t) { return t[0] === TAB; })) TAB = "ov";
+  try { if (location.hash) history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
+  var VALID = /^(ov|sp|pr|fx|oil|wl|fi|db|od)$/;
 
   function urlFor(view, tab) {
     return BASE + "&pageName=" + PAGES[view] + "&$filter=" + encodeURIComponent("Nav/Page eq '" + tab + "'");
@@ -194,67 +192,100 @@
     document.getElementById("direct").href = BASE + "&pageName=" + PAGES[VIEW];
   }
 
-  // ---- frames: one per view and tab, the most recent few kept loaded ----
+  // ---- frames: the report loads ONCE per view. Tabs then switch inside the loaded report
+  // by a message to the master visual (instant), instead of loading a new copy of the report.
   var stage = document.getElementById("stage"), loadMsg = document.getElementById("load");
-  var frames = {}, order = [], started = false;
-  function key() { return VIEW + "|" + TAB; }
-  function makeFrame(k, view, tab) {
+  var frames = {}, started = false;
+
+  function inside(root, win, depth) {
+    if (!root) return false;
+    if (root === win) return true;
+    if (depth > 5) return false;
+    try { for (var i = 0; i < root.frames.length; i++) if (inside(root.frames[i], win, depth + 1)) return true; } catch (e) {}
+    return false;
+  }
+  function tell(root, msg, depth) {
+    if (!root || depth > 5) return;
+    try { root.postMessage(msg, "*"); } catch (e) {}
+    try { for (var i = 0; i < root.frames.length; i++) tell(root.frames[i], msg, depth + 1); } catch (e) {}
+  }
+  function newFrame(view, tab) {
     var f = document.createElement("iframe");
     f.className = "frame hide"; f.title = "Daily Situation Report"; f.allowFullscreen = true;
     f.src = urlFor(view, tab) + "&t=" + Date.now();
-    var rec = { el: f, at: Date.now(), ready: false, view: view, tab: tab };
-    f.onload = function () { setTimeout(function () { rec.ready = true; if (key() === k) show(); }, 2500); };
     stage.appendChild(f);
+    return f;
+  }
+  function makeFrame(view) {
+    var rec = { view: view, el: null, at: Date.now(), ready: false, live: false, want: TAB, next: null };
+    rec.el = newFrame(view, TAB);
+    // Ready when the report's master visual reports in; fallback if the published report is an older version
+    rec.el.onload = function () { setTimeout(function () { if (!rec.ready) { rec.ready = true; show(); } }, 6000); };
     return rec;
   }
   function show() {
-    var k = key(), rec = frames[k];
-    for (var x in frames) frames[x].el.classList.toggle("hide", x !== k || !frames[x].ready);
+    var rec = frames[VIEW];
+    for (var v in frames) frames[v].el.classList.toggle("hide", v !== VIEW || !frames[v].ready);
     loadMsg.classList.toggle("show", !rec || !rec.ready);
+  }
+  function go(rec) {
+    rec.want = TAB;
+    if (!rec.ready) return;                       // sent once the report is up
+    tell(rec.el.contentWindow, { gce: "nav", pg: TAB }, 0);
+    // Older published report without the listener: fall back to loading the tab
+    clearTimeout(rec.fb);
+    if (!rec.live) rec.fb = setTimeout(function () { if (!rec.live) reload(VIEW, true); }, 1500);
   }
   function open() {
     if (!started) return;
-    var k = key();
-    if (!frames[k]) {
-      frames[k] = makeFrame(k, VIEW, TAB);
-      order.push(k);
-      while (order.length > KEEP_LOADED) { var old = order.shift(); if (frames[old]) { frames[old].el.remove(); delete frames[old]; } }
-    } else {
-      order = order.filter(function (o) { return o !== k; }); order.push(k);
-      if (due(frames[k])) refresh(k);
-    }
+    var rec = frames[VIEW];
+    if (!rec) frames[VIEW] = rec = makeFrame(VIEW);
+    else { go(rec); if (due(rec)) reload(VIEW); }
     show(); markBar();
-    store("gce-tab", TAB);
-    try { history.replaceState(null, "", location.pathname + location.search + "#" + TAB); } catch (e) {}
   }
-  // Load a fresh copy behind the current one, then swap, so the screen never goes blank
-  function refresh(k) {
-    var rec = frames[k]; if (!rec || rec.busy) return;
-    rec.busy = true;
-    var btn = document.getElementById("rl"); if (k === key()) btn.classList.add("spin");
-    var f = document.createElement("iframe");
-    f.className = "frame hide"; f.title = "Daily Situation Report"; f.allowFullscreen = true;
-    f.src = urlFor(rec.view, rec.tab) + "&t=" + Date.now();
-    f.onload = function () {
-      setTimeout(function () {
-        if (!frames[k]) { f.remove(); return; }
-        rec.el.remove(); rec.el = f; rec.at = Date.now(); rec.ready = true; rec.busy = false;
-        btn.classList.remove("spin"); show();
-      }, 12000);
+
+  // Load a fresh copy behind the current one on the current tab, then swap, so the screen never goes blank
+  function reload(view, now) {
+    var rec = frames[view]; if (!rec || rec.next) return;
+    var btn = document.getElementById("rl"); if (view === VIEW) btn.classList.add("spin");
+    if (now) { rec.ready = false; show(); }
+    var f = newFrame(view, view === VIEW ? TAB : rec.want);
+    rec.next = f;
+    var swap = function (live) {
+      if (rec.next !== f) return;
+      rec.el.remove(); rec.el = f; rec.next = null; rec.at = Date.now(); rec.ready = true; rec.live = !!live;
+      btn.classList.remove("spin"); show();
+      if (view === VIEW && rec.want !== TAB) go(rec);
     };
-    stage.appendChild(f);
+    rec.swap = swap;
+    f.onload = function () { setTimeout(function () { swap(false); }, 12000); };
   }
   function due(rec) { return Date.now() - rec.at >= EVERY_MINUTES * 60 * 1000; }
   // Each reload makes Power BI sign the viewer in again, so only reload while the page is visible
-  setInterval(function () { var r = frames[key()]; if (!document.hidden && r && r.ready && due(r)) refresh(key()); }, 60 * 1000);
-  document.addEventListener("visibilitychange", function () { var r = frames[key()]; if (!document.hidden && r && r.ready && due(r)) refresh(key()); });
+  setInterval(function () { var r = frames[VIEW]; if (!document.hidden && r && r.ready && due(r)) reload(VIEW); }, 60 * 1000);
+  document.addEventListener("visibilitychange", function () { var r = frames[VIEW]; if (!document.hidden && r && r.ready && due(r)) reload(VIEW); });
+
+  // Messages from the master visual: it is drawn, and which page it is showing
+  window.addEventListener("message", function (e) {
+    var d = e.data; if (!d || d.gce !== "page" || !VALID.test(d.pg || "")) return;
+    for (var v in frames) {
+      var rec = frames[v];
+      if (rec.next && inside(rec.next.contentWindow, e.source, 0)) { rec.swap(true); return; }
+      if (!inside(rec.el.contentWindow, e.source, 0)) continue;
+      rec.live = true; clearTimeout(rec.fb);
+      if (!rec.ready) { rec.ready = true; show(); if (v === VIEW && rec.want !== TAB) go(rec); }
+      // A card or Home inside the report changed the page: follow it in the tab bar
+      if (v === VIEW && d.pg !== TAB) { TAB = d.pg; rec.want = TAB; markBar(); }
+      return;
+    }
+  });
 
   // ---- clicks ----
   document.getElementById("bar").addEventListener("click", function (e) {
     var t = e.target.closest(".tab"); if (t) { TAB = t.getAttribute("data-t"); open(); return; }
-    var s = e.target.closest("#sw button"); if (s) { VIEW = s.getAttribute("data-v"); store("gce-view", VIEW); open(); return; }
+    var s = e.target.closest("#sw button"); if (s) { VIEW = s.getAttribute("data-v"); open(); return; }
     if (e.target.closest("#brand")) { TAB = "ov"; open(); return; }
-    if (e.target.closest("#rl")) { refresh(key()); }
+    if (e.target.closest("#rl")) { reload(VIEW); }
   });
   window.addEventListener("resize", function () { buildTabs(); markBar(); });
 
