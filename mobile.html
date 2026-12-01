@@ -73,6 +73,9 @@
   button.copy { margin-left: 6px; border: 1px solid #C9CCDD; background: #fff; border-radius: 6px; font-size: 12px; padding: 2px 8px; cursor: pointer; color: #2E3092; }
   .small { font-size: 12px; color: #6B6E80; margin-top: 12px; }
   /* live OANDO chart: opened from the report's "Today: OANDO on NGX" card (Power BI blocks it inside the report) */
+  /* live OANDO chart laid over the report's Today card while Share Price is open (Power BI blocks it inside the report) */
+  #lvs { position: absolute; z-index: 3; visibility: hidden; background: #fff; overflow: hidden; }
+  #lvs iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
   #live { position: absolute; inset: 0; z-index: 8; display: none; align-items: flex-end; justify-content: center; background: rgba(15,17,60,.45); }
   #live.show { display: flex; }
   #live .pn { width: 100%; max-width: 900px; height: 72%; max-height: 620px; background: #fff; border-radius: 16px 16px 0 0;
@@ -104,7 +107,7 @@
   </div>
   <div class="row tabsrow" id="tabsRow" style="display:none"><div class="tabs" id="tabsBottom"></div></div>
 </div>
-<div id="stage"><div id="load"><i></i>Loading report</div></div>
+<div id="stage"><div id="load"><i></i>Loading report</div><div id="lvs"></div></div>
 <div id="live"><div class="pn">
   <div class="ph2"><b>Today: OANDO on NGX</b><span>Live, 30 min delayed</span><button class="x" id="liveX" title="Close">&times;</button></div>
   <div class="bd"><div class="er" id="liveEr">The live chart could not load. Your network may be blocking tradingview-widget.com.<a href="https://www.tradingview.com/symbols/NSENG-OANDO/" target="_blank" rel="noopener">Open OANDO on TradingView</a></div></div>
@@ -248,6 +251,7 @@
     var rec = frames[VIEW];
     for (var v in frames) frames[v].el.classList.toggle("hide", v !== VIEW || !frames[v].ready);
     loadMsg.classList.toggle("show", !rec || !rec.ready);
+    if (typeof placeLive === "function") placeLive();
   }
   function go(rec) {
     rec.want = TAB;
@@ -263,7 +267,7 @@
     var rec = frames[VIEW];
     if (!rec) frames[VIEW] = rec = makeFrame(VIEW);
     else { go(rec); if (due(rec)) reload(VIEW); }
-    show(); markBar();
+    show(); markBar(); placeLive();
   }
 
   // Load a fresh copy behind the current one on the current tab, then swap, so the screen never goes blank
@@ -292,6 +296,7 @@
     var d = e.data;
     if (e.source === liveWin) { liveOk = true; liveEr.classList.remove("show"); return; }
     if (d && d.gce === "live") { openLive(); return; }
+    if (d && d.gce === "slot") { for (var sv in frames) if (inside(frames[sv].el.contentWindow, e.source, 0)) { slots[sv] = d; placeLive(); } return; }
     if (!d || d.gce !== "page" || !VALID.test(d.pg || "")) return;
     // Let the report know it is inside the site, so its live chart button opens the panel below
     try { e.source.postMessage({ gce: "site" }, "*"); } catch (err) {}
@@ -302,10 +307,33 @@
       rec.live = true; clearTimeout(rec.fb);
       if (!rec.ready) { rec.ready = true; show(); if (v === VIEW && rec.want !== TAB) go(rec); }
       // A card or Home inside the report changed the page: follow it in the tab bar
-      if (v === VIEW && d.pg !== TAB) { TAB = d.pg; rec.want = TAB; markBar(); }
+      if (v === VIEW && d.pg !== TAB) { TAB = d.pg; rec.want = TAB; markBar(); placeLive(); }
       return;
     }
   });
+
+  // ---- live OANDO chart in place: the report sends where its Today card's empty chart space is
+  // ({gce:"slot", show, r:[x,y,w,h], c:[clipTop,clipBottom], iw, ih} in the report visual's own pixels).
+  // The report page is shown "fit to page" and centred, with the master visual filling the page,
+  // so the visual sits centred in the frame. NUDGE moves the chart by a few pixels if it ever sits off.
+  var PAGE_SIZE = { desktop: [1920, 1080], mobile: [720, 1280] };
+  var NUDGE = { desktop: [0, 0], mobile: [0, 0] };
+  var slots = {}, lvs = document.getElementById("lvs"), lvsWin = null;
+  function placeLive() {
+    var s = slots[VIEW], rec = frames[VIEW];
+    var on = started && TAB === "sp" && s && s.show && s.r && rec && rec.ready && !rec.el.classList.contains("hide");
+    if (!on) { lvs.style.visibility = "hidden"; return; }
+    if (!lvsWin) { var f = document.createElement("iframe"); f.title = "OANDO live chart"; f.src = LIVE_URL; lvs.appendChild(f); lvsWin = f.contentWindow; }
+    var Fw = stage.clientWidth, Fh = stage.clientHeight, P = PAGE_SIZE[VIEW], fit = Math.min(Fw / P[0], Fh / P[1]);
+    var k = s.iw > P[0] * fit * 1.1 ? fit : 1;          // visual drawn at page size and scaled down, or at screen size
+    var ox = (Fw - s.iw * k) / 2 + NUDGE[VIEW][0], oy = (Fh - s.ih * k) / 2 + NUDGE[VIEW][1];
+    lvs.style.left = (ox + s.r[0] * k) + "px"; lvs.style.top = (oy + s.r[1] * k) + "px";
+    lvs.style.width = (s.r[2] * k) + "px"; lvs.style.height = (s.r[3] * k) + "px";
+    var c = s.c || [0, 0];
+    lvs.style.clipPath = "inset(" + (c[0] * k) + "px 0 " + (c[1] * k) + "px 0)";
+    lvs.style.visibility = "visible";
+  }
+  window.addEventListener("resize", placeLive);
 
   // ---- live OANDO chart panel (TradingView free widget, loaded on first open) ----
   var LIVE_URL = "https://www.tradingview-widget.com/embed-widget/advanced-chart/?locale=en#" + encodeURIComponent(JSON.stringify({
