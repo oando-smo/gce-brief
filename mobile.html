@@ -280,6 +280,7 @@
     var swap = function (live) {
       if (rec.next !== f) return;
       rec.el.remove(); rec.el = f; rec.next = null; rec.at = Date.now(); rec.ready = true; rec.live = !!live;
+      if (!live) delete slots[view];   // new copy did not load the report (e.g. a Power BI sign in screen): hide the live chart
       btn.classList.remove("spin"); show();
       if (view === VIEW && rec.want !== TAB) go(rec);
     };
@@ -296,7 +297,7 @@
     var d = e.data;
     if (e.source === liveWin) { liveOk = true; liveEr.classList.remove("show"); return; }
     if (d && d.gce === "live") { openLive(); return; }
-    if (d && d.gce === "slot") { for (var sv in frames) if (inside(frames[sv].el.contentWindow, e.source, 0)) { slots[sv] = d; placeLive(); } return; }
+    if (d && d.gce === "slot") { for (var sv in frames) if (inside(frames[sv].el.contentWindow, e.source, 0)) { var was = slots[sv]; d.at = Date.now(); d.hb = !!(was && (was.hb || JSON.stringify(was.r) === JSON.stringify(d.r) && was.show === d.show)); slots[sv] = d; placeLive(); } return; }
     if (!d || d.gce !== "page" || !VALID.test(d.pg || "")) return;
     // Let the report know it is inside the site, so its live chart button opens the panel below
     try { e.source.postMessage({ gce: "site" }, "*"); } catch (err) {}
@@ -321,7 +322,10 @@
   var slots = {}, lvs = document.getElementById("lvs"), lvsWin = null;
   function placeLive() {
     var s = slots[VIEW], rec = frames[VIEW];
-    var on = started && TAB === "sp" && s && s.show && s.r && rec && rec.ready && !rec.el.classList.contains("hide");
+    // The report repeats its chart position every few seconds. If it stops (Power BI has put up its sign in screen,
+    // or the report is gone), hide the live chart so it never covers the Sign in button
+    var fresh = s && (!s.hb || Date.now() - s.at < 8000);
+    var on = started && TAB === "sp" && s && s.show && s.r && fresh && rec && rec.ready && !rec.el.classList.contains("hide");
     if (!on) { lvs.style.visibility = "hidden"; return; }
     if (!lvsWin) { var f = document.createElement("iframe"); f.title = "OANDO live chart"; f.src = LIVE_URL; lvs.appendChild(f); lvsWin = f.contentWindow; }
     var Fw = stage.clientWidth, Fh = stage.clientHeight, P = PAGE_SIZE[VIEW], fit = Math.min(Fw / P[0], Fh / P[1]);
@@ -334,6 +338,7 @@
     lvs.style.visibility = "visible";
   }
   window.addEventListener("resize", placeLive);
+  setInterval(placeLive, 1000);
 
   // ---- live OANDO chart panel (TradingView free widget, loaded on first open) ----
   var LIVE_URL = "https://www.tradingview-widget.com/embed-widget/advanced-chart/?locale=en#" + encodeURIComponent(JSON.stringify({
