@@ -335,9 +335,16 @@
     lvs.style.width = (s.r[2] * k) + "px"; lvs.style.height = (s.r[3] * k) + "px";
     var c = s.c || [0, 0];
     lvs.style.clipPath = "inset(" + (c[0] * k) + "px 0 " + (c[1] * k) + "px 0)";
+    // Desktop page squeezed onto a phone screen: draw the chart at its full desktop size and shrink it
+    // by the same amount as the report, so it matches the page around it instead of looking oversized
+    var z = VIEW === "desktop" && fit < 0.6 ? fit : 1, fr = lvs.querySelector("iframe");
+    if (fr) { var W = s.r[2] * k, H = s.r[3] * k;
+      fr.style.width = (W / z) + "px"; fr.style.height = (H / z) + "px";
+      fr.style.right = "auto"; fr.style.bottom = "auto"; fr.style.transformOrigin = "0 0"; fr.style.transform = z === 1 ? "" : "scale(" + z + ")"; }
     lvs.style.visibility = "visible";
   }
   window.addEventListener("resize", placeLive);
+  if (window.visualViewport) visualViewport.addEventListener("resize", placeLive);
   setInterval(placeLive, 1000);
 
   // ---- live OANDO chart panel (TradingView free widget, loaded on first open) ----
