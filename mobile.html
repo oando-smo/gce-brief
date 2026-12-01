@@ -4,19 +4,66 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Daily Situation Report | Oando</title>
+<meta name="description" content="Oando Daily Situation Report">
+<meta name="theme-color" content="#2E3092">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Daily Situation">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
 <style>
-  html, body { margin: 0; height: 100%; background: #F4F5FA; overflow: hidden; font-family: Arial, Helvetica, sans-serif; }
-  .frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
-  .frame.waiting { visibility: hidden; }
+  html, body { margin: 0; height: 100%; background: #2E3092; overflow: hidden; font-family: Helvetica, Arial, sans-serif; }
+  #bar { position: absolute; left: 0; right: 0; top: 0; z-index: 5; background: #2E3092; color: #fff;
+         padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+         box-shadow: 0 2px 6px rgba(15,17,60,.25); }
+  .row { display: flex; align-items: center; height: 52px; gap: 6px; padding: 0 12px; box-sizing: border-box; }
+  .brand { display: flex; align-items: center; gap: 10px; color: #fff; text-decoration: none; flex: none; margin-right: 10px; cursor: pointer; }
+  .brand img { width: 30px; height: 30px; border-radius: 8px; display: block; }
+  .brand b { font-size: 17px; letter-spacing: .01em; white-space: nowrap; }
+  .tabs { display: flex; gap: 4px; overflow-x: auto; flex: 1 1 auto; min-width: 0; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab { flex: none; border: 0; background: transparent; color: #D9DAF5; font: 600 14.5px Helvetica, Arial, sans-serif;
+         padding: 8px 13px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
+  .tab:hover { background: rgba(255,255,255,.12); color: #fff; }
+  .tab.on { background: #fff; color: #2E3092; font-weight: 800; }
+  .sw { flex: none; display: flex; background: rgba(255,255,255,.14); border-radius: 999px; padding: 3px; margin-left: 8px; }
+  .sw button { border: 0; background: transparent; color: #D9DAF5; font: 700 13px Helvetica, Arial, sans-serif; padding: 6px 12px;
+               border-radius: 999px; cursor: pointer; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .sw button.on { background: #F26B3A; color: #fff; }
+  .sw svg { width: 15px; height: 15px; }
+  .rl { flex: none; border: 0; background: rgba(255,255,255,.14); color: #fff; width: 34px; height: 34px; border-radius: 50%;
+        cursor: pointer; display: flex; align-items: center; justify-content: center; margin-left: 6px; }
+  .rl svg { width: 17px; height: 17px; }
+  .rl.spin svg { animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #stage { position: absolute; left: 0; right: 0; bottom: 0; background: #F4F5FA; }
+  .frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #F4F5FA; }
+  .frame.hide { visibility: hidden; }
+  #load { position: absolute; left: 50%; top: 40%; transform: translate(-50%,-50%); color: #5A5D80; font-size: 14px; display: none; text-align: center; }
+  #load.show { display: block; }
+  #load i { display: block; width: 34px; height: 34px; margin: 0 auto 10px; border: 3px solid #D9DAF5; border-top-color: #2E3092; border-radius: 50%; animation: spin .9s linear infinite; }
+  /* phone layout: brand above, tabs scroll underneath */
+  body.ph .row.top { height: 46px; }
+  body.ph .brand b { font-size: 16px; }
+  body.ph .row.tabsrow { height: 44px; padding: 0 8px 6px; }
+  body.ph .tab { font-size: 14px; padding: 7px 12px; }
+  body.ph .sw button span { display: none; }
+  body.ph .sw button { padding: 6px 10px; }
   #gate { position: absolute; inset: 0; z-index: 10; display: none; align-items: center; justify-content: center;
           background: #F4F5FA; padding: 16px; box-sizing: border-box; overflow: auto; }
   #gate.show { display: flex; }
   .card { width: 100%; max-width: 520px; background: #fff; border: 1px solid #E3E5EE; border-radius: 14px;
           box-shadow: 0 1px 3px rgba(23,26,80,.08); padding: 24px; box-sizing: border-box; color: #3B3E6B; }
-  .card h1 { margin: 0 0 8px; font-size: 22px; color: #2E3092; }
+  .card .hd { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+  .card .hd img { width: 44px; height: 44px; border-radius: 11px; }
+  .card h1 { margin: 0; font-size: 22px; color: #2E3092; }
   .card p { margin: 0 0 14px; font-size: 15px; line-height: 1.45; }
   .btn { display: block; width: 100%; box-sizing: border-box; text-align: center; border: 0; border-radius: 10px;
-         padding: 14px 16px; font-size: 16px; font-weight: 700; cursor: pointer; text-decoration: none; }
+         padding: 14px 16px; font-size: 16px; font-weight: 700; cursor: pointer; text-decoration: none; font-family: inherit; }
   .btn.main { background: #2E3092; color: #fff; }
   .btn.alt { background: #EEF0F6; color: #2E3092; margin-top: 10px; }
   details { margin-top: 16px; font-size: 14px; line-height: 1.5; }
@@ -28,24 +75,43 @@
 </style>
 </head>
 <body>
+<div id="bar">
+  <div class="row top">
+    <a class="brand" id="brand" title="Overview"><img src="favicon.svg" alt=""><b>Daily Situation</b></a>
+    <div class="tabs" id="tabsTop"></div>
+    <div class="sw" id="sw">
+      <button data-v="desktop" title="Desktop view"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg><span>Desktop</span></button>
+      <button data-v="mobile" title="Mobile view"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/></svg><span>Mobile</span></button>
+    </div>
+    <button class="rl" id="rl" title="Refresh report"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/></svg></button>
+  </div>
+  <div class="row tabsrow" id="tabsRow" style="display:none"><div class="tabs" id="tabsBottom"></div></div>
+</div>
+<div id="stage"><div id="load"><i></i>Loading report</div></div>
+
 <div id="gate">
   <div class="card">
-    <h1>Daily Situation Report</h1>
+    <div class="hd"><img src="favicon.svg" alt=""><h1>Daily Situation Report</h1></div>
     <p>This report signs you in with your Oando account. For that, your browser needs to allow Power BI and Microsoft sign in cookies on this page. Tap the button to accept and open the report.</p>
     <button class="btn main" id="accept">Accept cookies and open report</button>
     <a class="btn alt" id="direct" target="_blank" rel="noopener">Open report directly in Power BI</a>
     <details id="help">
-      <summary>Report stuck on a sign in screen? Chrome and Edge fix</summary>
-      <p style="margin-top:8px">Chrome and Edge can block the cookies a framed Power BI report needs. Allow them once for this page:</p>
-      <p><b>Chrome</b></p>
+      <summary>Report stuck on a sign in screen?</summary>
+      <p style="margin-top:8px"><b>iPhone or iPad</b></p>
       <ol>
-        <li>Open <code id="c1">chrome://settings/cookies</code><button class="copy" data-copy="chrome://settings/cookies">Copy</button> in a new tab.</li>
+        <li>Open Settings, then Safari (or Apps, then Safari).</li>
+        <li>Turn off Prevent Cross-Site Tracking, then open this page again.</li>
+        <li>Or use Open report directly in Power BI above, which opens the Power BI app if it is installed.</li>
+      </ol>
+      <p style="margin-top:12px"><b>Chrome</b></p>
+      <ol>
+        <li>Open <code>chrome://settings/cookies</code><button class="copy" data-copy="chrome://settings/cookies">Copy</button> in a new tab.</li>
         <li>Under Sites allowed to use third party cookies, choose Add.</li>
         <li>Enter <code>oando-smo.github.io</code> and tick Including third party cookies on this site, then Add.</li>
       </ol>
       <p style="margin-top:12px"><b>Edge</b></p>
       <ol>
-        <li>Open <code id="c2">edge://settings/privacy</code><button class="copy" data-copy="edge://settings/privacy">Copy</button> in a new tab.</li>
+        <li>Open <code>edge://settings/privacy</code><button class="copy" data-copy="edge://settings/privacy">Copy</button> in a new tab.</li>
         <li>Under Tracking prevention, open Exceptions and add <code>oando-smo.github.io</code>.</li>
         <li>Open <code>edge://settings/content/cookies</code><button class="copy" data-copy="edge://settings/content/cookies">Copy</button>, and under Allow add <code>[*.]powerbi.com</code> and <code>[*.]microsoftonline.com</code>.</li>
       </ol>
@@ -53,81 +119,151 @@
     </details>
   </div>
 </div>
-<iframe class="frame" id="f0" title="Daily Situation Report" allowfullscreen></iframe>
 
 <script>
-  // GCE DAILY embed link: signs in automatically, hides filter pane and page tabs
-  var BASE = "https://app.powerbi.com/reportEmbed?reportId=1bd1935b-c9f3-4100-9a75-04871ee05690&autoAuth=true&ctid=a3329a53-02fd-4abb-94cd-6d1b954419f6&filterPaneEnabled=false&navContentPaneEnabled=false";
-  // Landing pages: Overview (desktop) and M View (phone)
+  // GCE DAILY secure embed link: signs in automatically, hides the filter pane and Power BI page tabs
+  var REPORT_ID = "1bd1935b-c9f3-4100-9a75-04871ee05690";
+  var BASE = "https://app.powerbi.com/reportEmbed?reportId=" + REPORT_ID + "&autoAuth=true&ctid=a3329a53-02fd-4abb-94cd-6d1b954419f6&filterPaneEnabled=false&navContentPaneEnabled=false";
+  // Power BI pages: Overview (desktop) and M View (phone)
   var PAGES = { desktop: "757e546a70041cee7320", mobile: "20fa2a5c7b44934a39e2" };
+  // Report tabs. The key is filtered into the report's Nav table, which opens that tab of the master visual
+  var TABS = [["ov","Overview"],["sp","Share Price"],["pr","Production"],["fx","FX & Rates"],["oil","Oil Price"],["wl","Wells"],["fi","Finance"],["db","Debt"],["od","Outlook"]];
   var EVERY_MINUTES = 20;
-  var FORCE = "mobile";   // "" = pick by device, or "desktop" / "mobile"
+  var KEEP_LOADED = 4;          // tabs kept loaded for instant switching
+  var FORCE = "mobile";      // "" = pick by device, or "desktop" / "mobile"
 
-  function isPhone() {
+  function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } }
+
+  // Device check. Foldables and dual screen phones (Samsung Galaxy Z Fold, Google Pixel Fold,
+  // Microsoft Surface Duo) get the desktop view, as do tablets, iPads and anything with a short side over 600 px
+  var FOLD = /SM-F9\d\d|Galaxy Z Fold|Pixel Fold|Surface Duo/i;
+  function phoneByUA() {
     var ua = navigator.userAgent || "";
-    if (/Android.+Mobile|iPhone|iPod|Windows Phone|Mobile Safari/i.test(ua) && !/iPad|Tablet/i.test(ua)) return true;
-    var small = Math.min(screen.width, screen.height) <= 600;
+    if (FOLD.test(ua) || /iPad|Tablet/i.test(ua)) return false;
+    var shortSide = Math.min(screen.width, screen.height);
+    if (shortSide > 600) return false;
+    if (/Android.+Mobile|iPhone|iPod|Windows Phone|Mobile Safari/i.test(ua)) return true;
     var touch = window.matchMedia && window.matchMedia("(pointer:coarse)").matches;
-    return small && touch;
+    return shortSide <= 600 && touch;
   }
-  function pickView() {
+  // Chrome on Android hides the phone model in the user agent, so ask for it separately
+  function detectView() {
     var q = "";
     try { q = new URLSearchParams(location.search).get("view") || ""; } catch (e) {}
-    if (q === "desktop" || q === "mobile") return q;
-    if (FORCE === "desktop" || FORCE === "mobile") return FORCE;
-    return isPhone() ? "mobile" : "desktop";
-  }
-  var VIEW = pickView();
-  var REPORT_URL = BASE + "&pageName=" + PAGES[VIEW];
-
-  var KEY = "gce-cookies-ok";
-  function ok() { try { return localStorage.getItem(KEY) === "1"; } catch (e) { return false; } }
-  function remember() { try { localStorage.setItem(KEY, "1"); } catch (e) {} }
-  var wantHelp = /[?&]help=1/.test(location.search);
-
-  var current = document.getElementById("f0");
-  var gate = document.getElementById("gate");
-  var started = false, lastLoad = 0, busy = false;
-  document.getElementById("direct").href = REPORT_URL;
-
-  function start() {
-    if (started) return;
-    started = true;
-    gate.classList.remove("show");
-    current.src = REPORT_URL;
-    lastLoad = Date.now();
+    if (q === "desktop" || q === "mobile") return Promise.resolve(q);
+    if (FORCE === "desktop" || FORCE === "mobile") return Promise.resolve(FORCE);
+    var saved = store("gce-view");
+    if (saved === "desktop" || saved === "mobile") return Promise.resolve(saved);
+    var guess = phoneByUA() ? "mobile" : "desktop";
+    var uad = navigator.userAgentData;
+    if (guess === "mobile" && uad && uad.getHighEntropyValues) {
+      var ask = uad.getHighEntropyValues(["model"]).then(function (v) { return FOLD.test(v.model || "") ? "desktop" : "mobile"; }, function () { return guess; });
+      var timeout = new Promise(function (r) { setTimeout(function () { r(guess); }, 600); });
+      return Promise.race([ask, timeout]);
+    }
+    return Promise.resolve(guess);
   }
 
+  var VIEW = "desktop", TAB = "ov";
+  var hashTab = (location.hash || "").replace("#", "");
+  TAB = TABS.some(function (t) { return t[0] === hashTab; }) ? hashTab : (store("gce-tab") || "ov");
+  if (!TABS.some(function (t) { return t[0] === TAB; })) TAB = "ov";
+
+  function urlFor(view, tab) {
+    return BASE + "&pageName=" + PAGES[view] + "&$filter=" + encodeURIComponent("Nav/Page eq '" + tab + "'");
+  }
+
+  // ---- bar ----
+  function buildTabs() {
+    var phone = window.innerWidth < 980;
+    document.body.classList.toggle("ph", phone);
+    document.getElementById("tabsRow").style.display = phone ? "flex" : "none";
+    var host = document.getElementById(phone ? "tabsBottom" : "tabsTop");
+    document.getElementById(phone ? "tabsTop" : "tabsBottom").innerHTML = "";
+    if (phone) document.getElementById("tabsTop").style.flex = "1 1 auto";
+    host.innerHTML = TABS.map(function (t) { return '<button class="tab' + (t[0] === TAB ? ' on' : '') + '" data-t="' + t[0] + '">' + t[1] + '</button>'; }).join("");
+    placeStage();
+    var on = host.querySelector(".tab.on"); if (on && on.scrollIntoView) on.scrollIntoView({ inline: "center", block: "nearest" });
+  }
+  function placeStage() { document.getElementById("stage").style.top = document.getElementById("bar").offsetHeight + "px"; }
+  function markBar() {
+    var b = document.querySelectorAll(".tab");
+    for (var i = 0; i < b.length; i++) b[i].classList.toggle("on", b[i].getAttribute("data-t") === TAB);
+    var s = document.querySelectorAll("#sw button");
+    for (var j = 0; j < s.length; j++) s[j].classList.toggle("on", s[j].getAttribute("data-v") === VIEW);
+    document.getElementById("direct").href = BASE + "&pageName=" + PAGES[VIEW];
+  }
+
+  // ---- frames: one per view and tab, the most recent few kept loaded ----
+  var stage = document.getElementById("stage"), loadMsg = document.getElementById("load");
+  var frames = {}, order = [], started = false;
+  function key() { return VIEW + "|" + TAB; }
+  function makeFrame(k, view, tab) {
+    var f = document.createElement("iframe");
+    f.className = "frame hide"; f.title = "Daily Situation Report"; f.allowFullscreen = true;
+    f.src = urlFor(view, tab) + "&t=" + Date.now();
+    var rec = { el: f, at: Date.now(), ready: false, view: view, tab: tab };
+    f.onload = function () { setTimeout(function () { rec.ready = true; if (key() === k) show(); }, 2500); };
+    stage.appendChild(f);
+    return rec;
+  }
+  function show() {
+    var k = key(), rec = frames[k];
+    for (var x in frames) frames[x].el.classList.toggle("hide", x !== k || !frames[x].ready);
+    loadMsg.classList.toggle("show", !rec || !rec.ready);
+  }
+  function open() {
+    if (!started) return;
+    var k = key();
+    if (!frames[k]) {
+      frames[k] = makeFrame(k, VIEW, TAB);
+      order.push(k);
+      while (order.length > KEEP_LOADED) { var old = order.shift(); if (frames[old]) { frames[old].el.remove(); delete frames[old]; } }
+    } else {
+      order = order.filter(function (o) { return o !== k; }); order.push(k);
+      if (due(frames[k])) refresh(k);
+    }
+    show(); markBar();
+    store("gce-tab", TAB);
+    try { history.replaceState(null, "", location.pathname + location.search + "#" + TAB); } catch (e) {}
+  }
   // Load a fresh copy behind the current one, then swap, so the screen never goes blank
-  function reloadReport() {
-    if (busy || !started) return;
-    busy = true;
-    lastLoad = Date.now();
-    var next = document.createElement("iframe");
-    next.className = "frame waiting";
-    next.title = "Daily Situation Report";
-    next.allowFullscreen = true;
-    next.src = REPORT_URL + "&t=" + Date.now();
-    next.onload = function () {
-      setTimeout(function () {           // give the visuals time to render
-        next.classList.remove("waiting");
-        current.remove();
-        current = next;
-        busy = false;
-      }, 15000);
+  function refresh(k) {
+    var rec = frames[k]; if (!rec || rec.busy) return;
+    rec.busy = true;
+    var btn = document.getElementById("rl"); if (k === key()) btn.classList.add("spin");
+    var f = document.createElement("iframe");
+    f.className = "frame hide"; f.title = "Daily Situation Report"; f.allowFullscreen = true;
+    f.src = urlFor(rec.view, rec.tab) + "&t=" + Date.now();
+    f.onload = function () {
+      setTimeout(function () {
+        if (!frames[k]) { f.remove(); return; }
+        rec.el.remove(); rec.el = f; rec.at = Date.now(); rec.ready = true; rec.busy = false;
+        btn.classList.remove("spin"); show();
+      }, 12000);
     };
-    document.body.appendChild(next);
+    stage.appendChild(f);
   }
+  function due(rec) { return Date.now() - rec.at >= EVERY_MINUTES * 60 * 1000; }
+  // Each reload makes Power BI sign the viewer in again, so only reload while the page is visible
+  setInterval(function () { var r = frames[key()]; if (!document.hidden && r && r.ready && due(r)) refresh(key()); }, 60 * 1000);
+  document.addEventListener("visibilitychange", function () { var r = frames[key()]; if (!document.hidden && r && r.ready && due(r)) refresh(key()); });
 
-  // Each reload makes Power BI sign the viewer in again, so only reload when someone
-  // can see the page; a background tab catches up as soon as it is shown again
-  function due() { return Date.now() - lastLoad >= EVERY_MINUTES * 60 * 1000; }
-  setInterval(function () { if (!document.hidden && due()) reloadReport(); }, 60 * 1000);
-  document.addEventListener("visibilitychange", function () {
-    if (!document.hidden && due()) reloadReport();
+  // ---- clicks ----
+  document.getElementById("bar").addEventListener("click", function (e) {
+    var t = e.target.closest(".tab"); if (t) { TAB = t.getAttribute("data-t"); open(); return; }
+    var s = e.target.closest("#sw button"); if (s) { VIEW = s.getAttribute("data-v"); store("gce-view", VIEW); open(); return; }
+    if (e.target.closest("#brand")) { TAB = "ov"; open(); return; }
+    if (e.target.closest("#rl")) { refresh(key()); }
   });
+  window.addEventListener("resize", function () { buildTabs(); markBar(); });
 
-  document.getElementById("accept").onclick = function () { remember(); start(); };
+  // ---- cookie card ----
+  var KEY = "gce-cookies-ok";
+  var gate = document.getElementById("gate");
+  var wantHelp = /[?&]help=1/.test(location.search);
+  function start() { if (started) return; started = true; gate.classList.remove("show"); open(); }
+  document.getElementById("accept").onclick = function () { store(KEY, "1"); start(); };
   var copies = document.querySelectorAll("button.copy");
   for (var i = 0; i < copies.length; i++) {
     copies[i].onclick = function () {
@@ -136,11 +272,12 @@
     };
   }
 
-  if (ok() && !wantHelp) { start(); }
-  else {
-    gate.classList.add("show");
-    if (wantHelp) document.getElementById("help").open = true;
-  }
+  buildTabs();
+  detectView().then(function (v) {
+    VIEW = v; markBar();
+    if (store(KEY) === "1" && !wantHelp) start();
+    else { gate.classList.add("show"); if (wantHelp) document.getElementById("help").open = true; }
+  });
 </script>
 </body>
 </html>
