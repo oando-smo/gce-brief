@@ -4,7 +4,7 @@ NGN Market refreshes NGX prices about every 20 minutes during trading hours. Thi
 10 minutes and only adds a point when the price snapshot has changed (new last_updated time).
 Dates are Lagos time (WAT, UTC+1). The API key comes from the NGNMARKET_KEY secret.
 """
-import json, os, sys, urllib.request
+import json, os, sys, urllib.error, urllib.request
 from datetime import datetime, timedelta, timezone
 
 WAT = timezone(timedelta(hours=1))
@@ -15,10 +15,17 @@ if not KEY:
 
 req = urllib.request.Request(
     "https://api.ngnmarket.com/v1/companies?search=" + SYMBOL + "&limit=20",
-    headers={"Authorization": "Bearer " + KEY, "Accept": "application/json"},
+    headers={
+        "Authorization": "Bearer " + KEY,
+        "Accept": "application/json",
+        "User-Agent": "DailySituation/1.0 (+https://oando-smo.github.io/gce-brief/)",
+    },
 )
-with urllib.request.urlopen(req, timeout=30) as r:
-    body = json.load(r)
+try:
+    with urllib.request.urlopen(req, timeout=30) as r:
+        body = json.load(r)
+except urllib.error.HTTPError as e:
+    sys.exit("NGN Market answered HTTP %s: %s" % (e.code, e.read()[:400].decode("utf-8", "replace")))
 
 rows = body.get("data") if isinstance(body, dict) else body
 if isinstance(rows, dict):
