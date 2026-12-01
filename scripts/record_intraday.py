@@ -27,9 +27,10 @@ try:
 except urllib.error.HTTPError as e:
     sys.exit("NGN Market answered HTTP %s: %s" % (e.code, e.read()[:400].decode("utf-8", "replace")))
 
-rows = body.get("data") if isinstance(body, dict) else body
-if isinstance(rows, dict):
-    rows = rows.get("companies") or rows.get("items") or []
+rows = body
+for _ in range(3):  # the list sits at body["data"]["data"]; allow for other wrappers too
+    if isinstance(rows, dict):
+        rows = rows.get("data") or rows.get("companies") or rows.get("items") or []
 co = next((c for c in rows or [] if str(c.get("symbol", "")).upper() == SYMBOL), None)
 if not co:
     sys.exit("OANDO not in response: " + json.dumps(body)[:500])
