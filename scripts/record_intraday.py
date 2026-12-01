@@ -59,8 +59,8 @@ if upd.date() != now.date():
     print("Snapshot is from", upd.isoformat(), "- market not updated today yet; nothing to record")
     sys.exit(0)
 
-if not (9 * 60 + 30 <= upd.hour * 60 + upd.minute <= 15 * 60 + 30):
-    print("Snapshot at", upd.strftime("%H:%M"), "is outside 09:30 to 15:30; not recorded")
+if not (9 * 60 <= upd.hour * 60 + upd.minute <= 17 * 60):
+    print("Snapshot at", upd.strftime("%H:%M"), "is outside 09:00 to 17:00; not recorded")
     sys.exit(0)
 
 path = os.path.join("data", "intraday", now.strftime("%Y-%m-%d") + ".json")
