@@ -327,7 +327,11 @@
     var fresh = s && (!s.hb || Date.now() - s.at < 8000);
     var on = started && TAB === "sp" && s && s.show && s.r && fresh && rec && rec.ready && !rec.el.classList.contains("hide");
     if (!on) { lvs.style.visibility = "hidden"; return; }
-    if (!lvsWin) { var f = document.createElement("iframe"); f.title = "OANDO live chart"; f.src = LIVE_URL; lvs.appendChild(f); lvsWin = f.contentWindow; }
+    // The chart follows the report calendar: TradingView cannot open on a given day, so the span widens
+    // until the selected date is in view (today: 1 day intraday; 25 Nov: 5 days; October: 3 months, and so on)
+    var sp = spanFor(s.dt, s.td), url = liveUrl(sp[0], sp[1]);
+    if (!lvsWin) { var f = document.createElement("iframe"); f.title = "OANDO live chart"; f.src = url; lvs.appendChild(f); lvsWin = f.contentWindow; lvs._u = url; }
+    else if (lvs._u !== url) { lvs.querySelector("iframe").src = url; lvs._u = url; }
     var Fw = stage.clientWidth, Fh = stage.clientHeight, P = PAGE_SIZE[VIEW], fit = Math.min(Fw / P[0], Fh / P[1]);
     var k = s.iw > P[0] * fit * 1.1 ? fit : 1;          // visual drawn at page size and scaled down, or at screen size
     var ox = (Fw - s.iw * k) / 2 + NUDGE[VIEW][0], oy = (Fh - s.ih * k) / 2 + NUDGE[VIEW][1];
@@ -347,11 +351,28 @@
   if (window.visualViewport) visualViewport.addEventListener("resize", placeLive);
   setInterval(placeLive, 1000);
 
-  // ---- live OANDO chart panel (TradingView free widget, loaded on first open) ----
-  var LIVE_URL = "https://www.tradingview-widget.com/embed-widget/advanced-chart/?locale=en#" + encodeURIComponent(JSON.stringify({
-    symbol: "NSENG:OANDO", interval: "30", timezone: "Africa/Lagos", theme: "light", style: "3", locale: "en", range: "1D",
-    hide_top_toolbar: true, hide_legend: false, hide_volume: true, withdateranges: true, allow_symbol_change: false,
-    save_image: false, calendar: false, hide_side_toolbar: true, autosize: true, support_host: "https://www.tradingview.com" }));
+  // ---- live OANDO chart (TradingView free widget) ----
+  function liveUrl(range, interval) {
+    return "https://www.tradingview-widget.com/embed-widget/advanced-chart/?locale=en&r=" + range + "#" + encodeURIComponent(JSON.stringify({
+      symbol: "NSENG:OANDO", interval: interval, timezone: "Africa/Lagos", theme: "light", style: "3", locale: "en", range: range,
+      hide_top_toolbar: true, hide_legend: false, hide_volume: true, withdateranges: true, allow_symbol_change: false,
+      save_image: false, calendar: false, hide_side_toolbar: true, autosize: true, support_host: "https://www.tradingview.com" }));
+  }
+  var LIVE_URL = liveUrl("1D", "30");
+  // Shortest TradingView span that still shows the report date (dates as yyyy-mm-dd; today = the report's today)
+  function spanFor(dt, td) {
+    var a = Date.parse(dt || ""), b = Date.parse(td || "");
+    if (isNaN(a) || isNaN(b) || a >= b) return ["1D", "30"];
+    var days = Math.round((b - a) / 864e5), sameYear = (dt || "").slice(0, 4) === (td || "").slice(0, 4);
+    if (days <= 6) return ["5D", "60"];
+    if (days <= 30) return ["1M", "D"];
+    if (days <= 90) return ["3M", "D"];
+    if (days <= 182) return ["6M", "D"];
+    if (sameYear) return ["YTD", "D"];
+    if (days <= 365) return ["12M", "D"];
+    if (days <= 1825) return ["60M", "W"];
+    return ["ALL", "M"];
+  }
   var live = document.getElementById("live"), liveEr = document.getElementById("liveEr"), liveWin = null, liveOk = false;
   function openLive() {
     live.classList.add("show");
