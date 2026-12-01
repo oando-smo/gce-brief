@@ -72,6 +72,23 @@
   code { background: #EEF0F6; border-radius: 5px; padding: 1px 6px; font-size: 13px; word-break: break-all; }
   button.copy { margin-left: 6px; border: 1px solid #C9CCDD; background: #fff; border-radius: 6px; font-size: 12px; padding: 2px 8px; cursor: pointer; color: #2E3092; }
   .small { font-size: 12px; color: #6B6E80; margin-top: 12px; }
+  /* live OANDO chart: opened from the report's "Today: OANDO on NGX" card (Power BI blocks it inside the report) */
+  #live { position: absolute; inset: 0; z-index: 8; display: none; align-items: flex-end; justify-content: center; background: rgba(15,17,60,.45); }
+  #live.show { display: flex; }
+  #live .pn { width: 100%; max-width: 900px; height: 72%; max-height: 620px; background: #fff; border-radius: 16px 16px 0 0;
+              display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 -4px 18px rgba(15,17,60,.25); }
+  body:not(.ph) #live { align-items: center; }
+  body:not(.ph) #live .pn { border-radius: 16px; height: 80%; }
+  #live .ph2 { display: flex; align-items: center; gap: 10px; padding: 12px 14px 10px; border-bottom: 1px solid #E3E5EE; }
+  #live .ph2 b { color: #2E3092; font-size: 17px; flex: 1; }
+  #live .ph2 span { color: #6B6E80; font-size: 13px; }
+  #live .x { border: 0; background: #EEF0F6; color: #2E3092; width: 34px; height: 34px; border-radius: 50%; font-size: 20px; line-height: 1; cursor: pointer; flex: none; }
+  #live .bd { position: relative; flex: 1; min-height: 0; }
+  #live iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+  #live .er { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+              text-align: center; padding: 20px; color: #5A5D80; font-size: 15px; line-height: 1.45; background: #fff; }
+  #live .er.show { display: flex; }
+  #live .er a { color: #fff; background: #2E3092; padding: 10px 16px; border-radius: 10px; text-decoration: none; font-weight: 700; }
 </style>
 </head>
 <body>
@@ -88,6 +105,10 @@
   <div class="row tabsrow" id="tabsRow" style="display:none"><div class="tabs" id="tabsBottom"></div></div>
 </div>
 <div id="stage"><div id="load"><i></i>Loading report</div></div>
+<div id="live"><div class="pn">
+  <div class="ph2"><b>Today: OANDO on NGX</b><span>Live, 30 min delayed</span><button class="x" id="liveX" title="Close">&times;</button></div>
+  <div class="bd"><div class="er" id="liveEr">The live chart could not load. Your network may be blocking tradingview-widget.com.<a href="https://www.tradingview.com/symbols/NSENG-OANDO/" target="_blank" rel="noopener">Open OANDO on TradingView</a></div></div>
+</div></div>
 
 <div id="gate">
   <div class="card">
@@ -238,6 +259,7 @@
   }
   function open() {
     if (!started) return;
+    document.getElementById("live").classList.remove("show");
     var rec = frames[VIEW];
     if (!rec) frames[VIEW] = rec = makeFrame(VIEW);
     else { go(rec); if (due(rec)) reload(VIEW); }
@@ -267,7 +289,12 @@
 
   // Messages from the master visual: it is drawn, and which page it is showing
   window.addEventListener("message", function (e) {
-    var d = e.data; if (!d || d.gce !== "page" || !VALID.test(d.pg || "")) return;
+    var d = e.data;
+    if (e.source === liveWin) { liveOk = true; liveEr.classList.remove("show"); return; }
+    if (d && d.gce === "live") { openLive(); return; }
+    if (!d || d.gce !== "page" || !VALID.test(d.pg || "")) return;
+    // Let the report know it is inside the site, so its live chart button opens the panel below
+    try { e.source.postMessage({ gce: "site" }, "*"); } catch (err) {}
     for (var v in frames) {
       var rec = frames[v];
       if (rec.next && inside(rec.next.contentWindow, e.source, 0)) { rec.swap(true); return; }
@@ -279,6 +306,25 @@
       return;
     }
   });
+
+  // ---- live OANDO chart panel (TradingView free widget, loaded on first open) ----
+  var LIVE_URL = "https://www.tradingview-widget.com/embed-widget/advanced-chart/?locale=en#" + encodeURIComponent(JSON.stringify({
+    symbol: "NSENG:OANDO", interval: "30", timezone: "Africa/Lagos", theme: "light", style: "3", locale: "en", range: "1D",
+    hide_top_toolbar: true, hide_legend: false, hide_volume: true, withdateranges: true, allow_symbol_change: false,
+    save_image: false, calendar: false, hide_side_toolbar: true, autosize: true, support_host: "https://www.tradingview.com" }));
+  var live = document.getElementById("live"), liveEr = document.getElementById("liveEr"), liveWin = null, liveOk = false;
+  function openLive() {
+    live.classList.add("show");
+    if (liveWin) return;
+    var f = document.createElement("iframe");
+    f.title = "OANDO live chart"; f.src = LIVE_URL;
+    live.querySelector(".bd").insertBefore(f, liveEr);
+    liveWin = f.contentWindow;
+    setTimeout(function () { if (!liveOk) liveEr.classList.add("show"); }, 20000);
+  }
+  document.getElementById("liveX").onclick = function () { live.classList.remove("show"); };
+  live.addEventListener("click", function (e) { if (e.target === live) live.classList.remove("show"); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") live.classList.remove("show"); });
 
   // ---- clicks ----
   document.getElementById("bar").addEventListener("click", function (e) {
