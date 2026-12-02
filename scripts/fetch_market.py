@@ -274,8 +274,8 @@ def build(cache):
         sp.setdefault(d, dict(o=None, h=None, l=None, c=c, v=None))
     for d, c in g("ngx").items():
         sp.setdefault(d, dict(o=None, h=None, l=None, c=c, v=None))
-    for d, v in g("live").items():
-        sp.setdefault(d, dict(o=v[0], h=v[1], l=v[2], c=v[3], v=v[4]))
+    for d, v in g("live").items():  # the live NGX feed is the freshest, so it wins for the dates it covers
+        sp[d] = dict(o=v[0], h=v[1], l=v[2], c=v[3], v=v[4])
     sp = {d: x for d, x in sp.items() if x["c"] is not None}
 
     sec0 = [F.join([d, rd(x["h"], 2), rd(x["l"], 2), rd(x["c"], 2), rd(x["v"], 0)]) for d, x in sorted(sp.items()) if d >= "2024-01-01"]
@@ -321,6 +321,10 @@ def build(cache):
 
 def main():
     cache = load_cache()
+    if "--live" in sys.argv:  # quick refresh of the latest OANDO price only (used every few minutes in NGX hours)
+        run("live", cache, src_live)
+        run("snapshot", cache, src_snapshot, merge=False)
+        return finish(cache)
     run("sa", cache, src_stockanalysis)
     run("naija", cache, src_naijaticker)
     run("sa_hist", cache, src_sa_history)
@@ -343,6 +347,10 @@ def main():
             STATUS["peer_" + name] = "ok (%d rows)" % len(rows)
         except Exception as e:
             STATUS["peer_" + name] = "failed: %s" % e
+    return finish(cache)
+
+
+def finish(cache):
     m, counts = build(cache)
     os.makedirs(os.path.dirname(CACHE_PATH), exist_ok=True)
     with open(CACHE_PATH, "w", encoding="utf-8") as f:

@@ -20,18 +20,21 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: Record every 8 minutes during NGX hours
+      - name: Record OANDO trades every 3 minutes during NGX hours
         env:
-          NGNMARKET_KEY: ${{ secrets.NGNMARKET_KEY }}
+          NGNMARKET_KEY: ${{ secrets.NGNMARKET_KEY }}  # fallback only, used if the StockBubbles feed fails
         run: |
           git config user.name "Daily Situation bot"
           git config user.email "actions@users.noreply.github.com"
           end=$(( $(date +%s) + 33*60 ))
           while true; do
+            git pull --rebase -q origin main || true
             python3 -I scripts/record_intraday.py || true
             if [ -n "$(git status --porcelain data/intraday)" ]; then
-              git add data/intraday
-              git commit -q -m "OANDO intraday $(date -u +%H:%M) UTC"
+              # a new trade: refresh the share price tile data too (quick, latest price only)
+              python3 -I scripts/fetch_market.py --live || true
+              git add data/intraday data/market.json data/market
+              git commit -q -m "OANDO trade $(date -u +%H:%M) UTC"
               for i in $(seq 1 12); do
                 git pull --rebase -q origin main && git push -q && break
                 sleep $((RANDOM % 9 + 2))
@@ -40,5 +43,5 @@ jobs:
             # stop after about 33 minutes, or once NGX hours are over (14:55 Lagos = 13:55 UTC)
             [ "$(date -u +%H%M)" -ge 1356 ] && break
             [ "$(date +%s)" -ge "$end" ] && break
-            sleep 480
+            sleep 180
           done
