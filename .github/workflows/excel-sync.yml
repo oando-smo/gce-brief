@@ -45,6 +45,7 @@ jobs:
         run: |
           git pull --rebase -q origin main
           python3 -I scripts/site_data_prod.py
+          python3 -I scripts/site_data_ops.py
           git add -A data/site
           if ! git diff --cached --quiet; then
             git commit -q -m "Site data $(date -u +%Y-%m-%d\ %H:%M) UTC"
