@@ -69,3 +69,18 @@ jobs:
               sleep $((RANDOM % 9 + 2))
             done
           fi
+      - name: Build the News string (at most every 30 minutes)
+        continue-on-error: true
+        run: |
+          git pull --rebase -q origin main
+          if [ ! -f data/site/news.txt ] || [ -n "$(find data/site/news.txt -mmin +30)" ]; then
+            python3 -I scripts/site_data_news.py
+            git add -A data/site
+            if ! git diff --cached --quiet; then
+              git commit -q -m "News data $(date -u +%Y-%m-%d\ %H:%M) UTC"
+              for i in $(seq 1 25); do
+                git pull --rebase -q origin main && git push -q && break
+                sleep $((RANDOM % 9 + 2))
+              done
+            fi
+          fi
