@@ -9,7 +9,7 @@
 //
 // received: the text of data/excel/_fp.json from GitHub ({sheet: fingerprint} of what GitHub holds in full).
 // A sheet is sent only when its fingerprint differs, so an unchanged workbook sends nothing, and a sheet whose
-// last delivery was incomplete is sent again. Leave it empty ("{}") to send every sheet.
+// last delivery was incomplete is sent again. Pass "{}" (or an empty text) to send every sheet.
 
 interface SheetSpec {
   name: string;
@@ -40,7 +40,7 @@ function fingerprint(str: string): string {
   return (h2 >>> 0).toString(16).padStart(8, "0") + (h1 >>> 0).toString(16).padStart(8, "0");
 }
 
-function main(workbook: ExcelScript.Workbook, sinceDays: number = 3, received: string = "{}"): string {
+function main(workbook: ExcelScript.Workbook, received: string, sinceDays: number = 3): string {
   let have: { [sheet: string]: string } = {};
   try {
     const parsed: object = JSON.parse(received || "{}") as object;
