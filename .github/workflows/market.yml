@@ -2,8 +2,8 @@ name: Refresh market data
 
 on:
   schedule:
-    # Every 30 minutes on weekdays from 09:00 to 16:30 Lagos time (08:00 to 15:30 UTC), for prices during and just after trading.
-    - cron: "*/30 8-15 * * 1-5"
+    # Every 15 minutes on weekdays from 09:00 to 16:45 Lagos time (08:00 to 15:45 UTC), for prices during and just after trading.
+    - cron: "*/15 8-15 * * 1-5"
     # Once a day at 06:00 Lagos time, every day, for the rates, reserves, inflation and overseas peers.
     - cron: "0 5 * * *"
   workflow_dispatch:
