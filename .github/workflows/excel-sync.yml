@@ -24,9 +24,9 @@ jobs:
           git add -A data/excel
           if ! git diff --cached --quiet; then
             git commit -q -m "Excel chunk received"
-            for i in 1 2 3 4 5 6; do
+            for i in $(seq 1 25); do
               git pull --rebase -q origin main && git push -q && break
-              sleep $((RANDOM % 6 + 3))
+              sleep $((RANDOM % 9 + 2))
             done
           fi
       - name: Build the sheet when every chunk is in
@@ -36,8 +36,8 @@ jobs:
           git add -A data/excel
           if ! git diff --cached --quiet; then
             git commit -q -m "Excel data $(date -u +%Y-%m-%d\ %H:%M) UTC"
-            for i in 1 2 3 4 5 6; do
+            for i in $(seq 1 25); do
               git pull --rebase -q origin main && git push -q && break
-              sleep $((RANDOM % 6 + 3))
+              sleep $((RANDOM % 9 + 2))
             done
           fi
