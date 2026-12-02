@@ -54,3 +54,18 @@ jobs:
               sleep $((RANDOM % 9 + 2))
             done
           fi
+      - name: Record the OANDO price (backup for the scheduled recorder, which GitHub runs late)
+        continue-on-error: true
+        env:
+          NGNMARKET_KEY: ${{ secrets.NGNMARKET_KEY }}
+        run: |
+          git pull --rebase -q origin main
+          python3 -I scripts/record_intraday.py
+          git add -A data/intraday
+          if ! git diff --cached --quiet; then
+            git commit -q -m "OANDO intraday $(date -u +%H:%M) UTC"
+            for i in $(seq 1 25); do
+              git pull --rebase -q origin main && git push -q && break
+              sleep $((RANDOM % 9 + 2))
+            done
+          fi
