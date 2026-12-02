@@ -1,0 +1,43 @@
+name: Receive Excel data
+
+on:
+  repository_dispatch:
+    types: [excel-sheet]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  receive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Store this chunk
+        if: github.event_name == 'repository_dispatch'
+        run: python3 -I scripts/excel_sync.py store
+      - name: Save the chunk
+        run: |
+          git config user.name "Daily Situation bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add -A data/excel
+          if ! git diff --cached --quiet; then
+            git commit -q -m "Excel chunk received"
+            for i in 1 2 3 4 5 6; do
+              git pull --rebase -q origin main && git push -q && break
+              sleep $((RANDOM % 6 + 3))
+            done
+          fi
+      - name: Build the sheet when every chunk is in
+        run: |
+          git pull --rebase -q origin main
+          python3 -I scripts/excel_sync.py assemble
+          git add -A data/excel
+          if ! git diff --cached --quiet; then
+            git commit -q -m "Excel data $(date -u +%Y-%m-%d\ %H:%M) UTC"
+            for i in 1 2 3 4 5 6; do
+              git pull --rebase -q origin main && git push -q && break
+              sleep $((RANDOM % 6 + 3))
+            done
+          fi
