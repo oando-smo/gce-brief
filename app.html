@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Daily Situation Report</title>
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #F5F6FA; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #F5F6FA; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   #pg { position: absolute; left: 50%; top: 50%; transform-origin: 50% 50%; overflow: hidden; background: #F5F6FA; }
   #pg .gm { height: 100% !important; }
   #err { position: absolute; left: 0; right: 0; top: 40%; text-align: center; font: 15px Helvetica, Arial, sans-serif; color: #5A5D80; display: none; padding: 0 20px; }
@@ -33,7 +33,7 @@
   var CSSF = VIEW === "mobile"
     ? ["gm-master-css.css", "gm-master-css-plus.css", "gm-mobile-css.css", "gm-mobile-pages-css.css", "gm-mobile-finless-css.css", "gm-mobile-spark-css.css", "gm-mobile-header-css.css"]
     : ["gm-master-css.css", "gm-master-css-plus.css"];
-  var JSF = VIEW === "mobile" ? ["gm-script-nv.js", "gm-script-ts.js", "gm-script-lv.js", "gm-script-lb.js"] : ["gm-script-nv.js", "gm-script-sd.js"];
+  var JSF = VIEW === "mobile" ? ["gm-script-nv.js", "gm-script-ts.js", "gm-script-lv.js", "gm-script-lb.js", "gm-script-mf.js"] : ["gm-script-nv.js", "gm-script-sd.js"];
   var engine = null, scripts = null, css = null, D = null, last = "";
   function lagosNow() { return new Date(Date.now() + 36e5); }
   function note(market, today) {
@@ -58,10 +58,20 @@
       document.head.appendChild(st);
       window.glNavPg = PAGE;
     }
-    pg.innerHTML = "<div class='gm" + (VIEW === "mobile" ? " gmm" : "") + "'></div>";
+    // a redraw keeps the page that is open and where each panel was scrolled to
+    var keep = first ? [] : scrolls();
+    if (!first && window.__gmS && window.__gmS.pg) window.glNavPg = window.__gmS.pg;
+    var old = pg.firstChild, box = document.createElement("div");
+    box.className = "gm" + (VIEW === "mobile" ? " gmm" : "");
+    pg.appendChild(box);
     engine(today, ref, { p: d.p, m: market.m, n: d.n, f: d.f, o: d.o });
+    if (old && old !== box) pg.removeChild(old);
+    if (keep.length) { putScrolls(keep); requestAnimationFrame(function () { putScrolls(keep); requestAnimationFrame(function () { putScrolls(keep); }); }); }
     if (first) scripts.forEach(function (code) { (0, eval)(code); });
   }
+  function pathOf(el) { var a = []; while (el && el !== pg) { var i = 0, s = el; while ((s = s.previousElementSibling)) i++; a.unshift(i); el = el.parentElement; } return a; }
+  function scrolls() { var r = [], all = pg.querySelectorAll("*"); for (var i = 0; i < all.length; i++) if (all[i].scrollTop > 0 || all[i].scrollLeft > 0) r.push([pathOf(all[i]), all[i].scrollTop, all[i].scrollLeft]); return r; }
+  function putScrolls(k) { k.forEach(function (x) { var el = pg; for (var i = 0; i < x[0].length && el; i++) el = el.children[x[0][i]]; if (el) { el.scrollTop = x[1]; el.scrollLeft = x[2]; } }); }
   function fetchAll(first) {
     var meta = txt("data/site/meta.json").catch(function () { return "{}"; });
     return Promise.all([txt("data/site/prod.txt"), txt("data/market.json"), txt("data/site/news.txt"), txt("data/site/fin.txt"), txt("data/site/ops.txt"), meta]).then(function (r) {
@@ -83,9 +93,8 @@
   function tick() {
     if (!engine || document.hidden) return;
     fetchAll().then(function (d) {
-      var k = d.market.length + "|" + d.meta + "|" + d.p.length + d.n.length + d.f.length + d.o.length;
-      var minuteNow = Math.floor(lagosNow().getTime() / 60000), lastDay = (last.split("@")[1] || "");
-      if (k !== last || lastDay !== lagosNow().toISOString().slice(0, 10)) { last = k + "@" + lagosNow().toISOString().slice(0, 10); try { draw(d, false); } catch (e) { console.error(e); } }
+      var k = d.market.length + "|" + d.meta + "|" + d.p.length + d.n.length + d.f.length + d.o.length + "@" + lagosNow().toISOString().slice(0, 10);
+      if (k !== last) { last = k; try { draw(d, false); } catch (e) { console.error(e); } }
     }).catch(function () {});
   }
   setInterval(tick, 60 * 1000);

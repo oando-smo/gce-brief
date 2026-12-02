@@ -16,7 +16,7 @@
 <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
 <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
 <style>
-  html, body { margin: 0; height: 100%; background: #2E3092; overflow: hidden; font-family: Helvetica, Arial, sans-serif; }
+  html, body { margin: 0; height: 100%; background: #2E3092; overflow: hidden; font-family: Helvetica, Arial, sans-serif; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   #bar { position: absolute; left: 0; right: 0; top: 0; z-index: 5; background: #2E3092; color: #fff;
          padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
          box-shadow: 0 2px 6px rgba(15,17,60,.25); }
@@ -176,6 +176,7 @@
     var q = "";
     try { q = new URLSearchParams(location.search).get("view") || ""; } catch (e) {}
     if (q === "desktop" || q === "mobile") return Promise.resolve(q);
+    if (KEEPVIEW) return Promise.resolve(KEEPVIEW);
     if (FORCE === "desktop" || FORCE === "mobile") return Promise.resolve(FORCE);
     var guess = phoneByUA() ? "mobile" : "desktop";
     var uad = navigator.userAgentData;
@@ -187,10 +188,26 @@
     return Promise.resolve(guess);
   }
 
-  // Every fresh open starts on Overview
-  var VIEW = "desktop", TAB = "ov";
+  // Every fresh open starts on Overview. Any refresh (the browser's refresh button or pull down, the site
+  // updating itself, or the phone reloading a page it put to sleep) stays on the page that was open.
+  var VIEW = "desktop", TAB = "ov", KEEPVIEW = "";
   try { if (location.hash) history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
   var VALID = /^(ov|sp|pr|fx|oil|wl|fi|db|od)$/;
+  (function () {
+    var nav = "", k = null, age = 30 * 60 * 1000;
+    try { var en = performance.getEntriesByType("navigation")[0]; nav = en ? en.type : ""; } catch (e) {}
+    try { k = JSON.parse(sessionStorage.getItem("gce-keep") || "null"); } catch (e) {}
+    if (k && nav === "navigate" && !document.wasDiscarded && Date.now() - (k.at || 0) > age) k = null;
+    var app = navigator.standalone === true || (window.matchMedia && matchMedia("(display-mode: standalone)").matches);
+    if (!k && app) { try { k = JSON.parse(localStorage.getItem("gce-keep") || "null"); } catch (e) {} if (k && Date.now() - (k.at || 0) > age) k = null; }
+    if (k) { if (VALID.test(k.tab || "")) TAB = k.tab; if (k.view === "desktop" || k.view === "mobile") KEEPVIEW = k.view; }
+  })();
+  function keep() {
+    var v = JSON.stringify({ tab: TAB, view: VIEW, at: Date.now() });
+    try { sessionStorage.setItem("gce-keep", v); } catch (e) {}
+    try { localStorage.setItem("gce-keep", v); } catch (e) {}
+  }
+  setInterval(function () { if (!document.hidden && started) keep(); }, 60 * 1000);
 
   // The report now runs from files on this site (app.html). Add ?src=powerbi to the address to open the old Power BI report instead.
   var SRC = "native";
@@ -214,6 +231,7 @@
   }
   function placeStage() { document.getElementById("stage").style.top = document.getElementById("bar").offsetHeight + "px"; }
   function markBar() {
+    if (started) keep();
     var b = document.querySelectorAll(".tab");
     for (var i = 0; i < b.length; i++) b[i].classList.toggle("on", b[i].getAttribute("data-t") === TAB);
     var s = document.querySelectorAll("#sw button");
@@ -292,7 +310,7 @@
     rec.swap = swap;
     f.onload = function () { setTimeout(function () { swap(false); }, 12000); };
   }
-  function due(rec) { return Date.now() - rec.at >= EVERY_MINUTES * 60 * 1000; }
+  function due(rec) { if (SRC === "native") return false; return Date.now() - rec.at >= EVERY_MINUTES * 60 * 1000; }
   // Each reload makes Power BI sign the viewer in again, so only reload while the page is visible
   setInterval(function () { var r = frames[VIEW]; if (!document.hidden && r && r.ready && due(r)) reload(VIEW); }, 60 * 1000);
   document.addEventListener("visibilitychange", function () { var r = frames[VIEW]; if (!document.hidden && r && r.ready && due(r)) reload(VIEW); });
@@ -437,7 +455,7 @@
 
   // New version check: every 2 minutes ask GitHub Pages whether any site file has changed (a tiny HEAD request per file).
   // index.html changed: reload this page. Anything else changed: load a fresh copy of the report behind the current one.
-  var VER_FILES = ["index.html", "app.html", "engine/src/gm-master-script.js", "engine/src/gm-script-nv.js", "engine/src/gm-script-ts.js", "engine/src/gm-script-lv.js", "engine/src/gm-script-lb.js", "engine/src/gm-script-sd.js"], VER = null;
+  var VER_FILES = ["index.html", "app.html", "engine/src/gm-master-script.js", "engine/src/gm-script-nv.js", "engine/src/gm-script-ts.js", "engine/src/gm-script-lv.js", "engine/src/gm-script-lb.js", "engine/src/gm-script-sd.js", "engine/src/gm-script-mf.js"], VER = null;
   function verCheck() {
     if (document.hidden) return;
     Promise.all(VER_FILES.map(function (f) {
@@ -445,7 +463,7 @@
     })).then(function (a) {
       var now = {}; a.forEach(function (s) { var i = s.indexOf("="); now[s.slice(0, i)] = s.slice(i + 1); });
       if (!VER) { VER = now; return; }
-      if (now["index.html"] && VER["index.html"] && now["index.html"] !== VER["index.html"]) { location.reload(); return; }
+      if (now["index.html"] && VER["index.html"] && now["index.html"] !== VER["index.html"]) { keep(); location.reload(); return; }
       var ch = VER_FILES.some(function (f) { return now[f] && VER[f] && now[f] !== VER[f]; });
       VER = now;
       if (ch) reload(VIEW);
