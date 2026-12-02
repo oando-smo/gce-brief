@@ -1,0 +1,137 @@
+// Office Script "Export sheets for site".
+// Run it from Power Automate (Excel Online (Business) > Run script) on SELECTED REPORTS STATUS.xlsx.
+// It returns one text value: a JSON list of chunks. Each chunk becomes one GitHub repository_dispatch
+// event (event type excel-sheet) whose client_payload is the chunk, and scripts/excel_sync.py on GitHub
+// puts the chunks back together into data/excel/<sheet>.json.
+//
+// sinceDays: for the long daily sheets only the last sinceDays days are sent, and GitHub swaps just those
+// days into what it already holds. Use a big number (for example 5000) once to send everything.
+
+interface SheetSpec {
+  name: string;
+  window: boolean;
+}
+
+const MAX_CHARS = 38000; // keeps every GitHub event under its size limit
+
+function isDateFormat(fmt: string): boolean {
+  const f = fmt.replace(/\[[^\]]*\]/g, "").replace(/"[^"]*"/g, "").replace(/\\./g, "");
+  return /[dmy]/i.test(f) && !/[#0?]/.test(f);
+}
+
+function isoFromSerial(serial: number): string {
+  return new Date(Math.round((serial - 25569) * 86400000)).toISOString().substring(0, 10);
+}
+
+function main(workbook: ExcelScript.Workbook, sinceDays: number = 3): string {
+  const specs: SheetSpec[] = [
+    { name: "JV REPORT", window: true },
+    { name: "LAND AND SWAMP", window: true },
+    { name: "PRODUCTION SUMMARY", window: true },
+    { name: "WELLS", window: true },
+    { name: "production plan", window: false },
+    { name: "Value Realisation", window: false },
+    { name: "Debt Profile", window: false },
+    { name: "DECISION", window: false },
+    { name: "Budget - Actual", window: false },
+    { name: "Value Details", window: false }
+  ];
+
+  // Lagos time is UTC+1
+  const lagosNow = new Date(Date.now() + 3600000);
+  const since = new Date(lagosNow.getTime() - sinceDays * 86400000).toISOString().substring(0, 10);
+  const run = lagosNow.toISOString().replace(/[-:T]/g, "").substring(0, 12) + Math.floor(Math.random() * 1296).toString(36);
+  const out: object[] = [];
+
+  for (const spec of specs) {
+    const ws = workbook.getWorksheet(spec.name);
+    if (!ws) {
+      continue;
+    }
+    const range = ws.getUsedRange(true);
+    if (!range) {
+      continue;
+    }
+    const values = range.getValues();
+    const formats = range.getNumberFormats();
+    if (values.length === 0) {
+      continue;
+    }
+    const header = values[0].map((v) => String(v).trim());
+    let dateCol = -1;
+    for (let c = 0; c < header.length; c++) {
+      if (/^(date|report date)$/i.test(header[c])) {
+        dateCol = c;
+        break;
+      }
+    }
+    const useWindow = spec.window && dateCol >= 0;
+
+    const rows: (string | number)[][] = [];
+    let carry = "";
+    for (let r = 1; r < values.length; r++) {
+      const row: (string | number)[] = [];
+      let filled = false;
+      for (let c = 0; c < header.length; c++) {
+        const v = values[r][c];
+        let cell: string | number = "";
+        if (typeof v === "number") {
+          cell = isDateFormat(String(formats[r][c])) ? isoFromSerial(v) : v;
+        } else if (typeof v === "boolean") {
+          cell = v ? "TRUE" : "FALSE";
+        } else if (v !== null && v !== undefined) {
+          cell = String(v);
+        }
+        if (cell !== "" && c !== dateCol) {
+          filled = true;
+        }
+        row.push(cell);
+      }
+      if (useWindow && dateCol >= 0) {
+        const d = String(row[dateCol]).substring(0, 10);
+        if (d) {
+          carry = d;
+        }
+        if (!filled) {
+          continue;
+        }
+        if (carry && carry < since) {
+          continue;
+        }
+      } else if (!filled && (dateCol < 0 || row[dateCol] === "")) {
+        continue;
+      }
+      rows.push(row);
+    }
+
+    // split into chunks that stay under MAX_CHARS
+    const chunks: (string | number)[][][] = [];
+    let cur: (string | number)[][] = [];
+    let size = 0;
+    for (const row of rows) {
+      const len = JSON.stringify(row).length + 1;
+      if (cur.length > 0 && size + len > MAX_CHARS) {
+        chunks.push(cur);
+        cur = [];
+        size = 0;
+      }
+      cur.push(row);
+      size += len;
+    }
+    chunks.push(cur); // an empty last chunk still tells GitHub the window is empty
+    for (let i = 0; i < chunks.length; i++) {
+      out.push({
+        sheet: spec.name,
+        mode: useWindow ? "window" : "replace",
+        since: useWindow ? since : "",
+        datecol: dateCol < 0 ? 0 : dateCol,
+        run: run,
+        part: i + 1,
+        parts: chunks.length,
+        header: header,
+        rows: chunks[i]
+      });
+    }
+  }
+  return JSON.stringify(out);
+}

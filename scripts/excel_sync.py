@@ -54,12 +54,38 @@ def store():
     header, rows = p.get("header"), p.get("rows")
     if not isinstance(header, list) or not isinstance(rows, list):
         sys.exit("header and rows must be lists")
+    meta = {"sheet": sheet, "mode": mode, "since": p.get("since", ""), "datecol": p.get("datecol", 0), "parts": parts, "header": header}
+    if parts == 1:  # one chunk holds the whole export, so build the sheet right away
+        build(SHEETS[sheet], meta, rows, "one chunk")
+        return
     d = os.path.join(PARTS, SHEETS[sheet], run.replace(":", "-"))
     os.makedirs(d, exist_ok=True)
-    meta = {"sheet": sheet, "mode": mode, "since": p.get("since", ""), "datecol": p.get("datecol", 0), "parts": parts, "header": header}
     with open(os.path.join(d, "%03d.json" % part), "w", encoding="utf-8") as f:
         json.dump({"meta": meta, "rows": rows}, f, ensure_ascii=False, separators=(",", ":"))
     print("stored", sheet, run, part, "of", parts, len(rows), "rows")
+
+
+def build(slug, meta, new_rows, label):
+    """Write data/excel/<slug>.json from the new rows, keeping older days in window mode."""
+    target = os.path.join(OUT, slug + ".json")
+    old = {}
+    if os.path.exists(target):
+        with open(target, encoding="utf-8") as f:
+            old = json.load(f)
+    rows = new_rows
+    if meta["mode"] == "window" and old.get("header") == meta["header"]:
+        dc, since = int(meta["datecol"]), str(meta["since"])
+        kept = [r for r in old.get("rows", []) if len(r) > dc and str(r[dc])[:10] and str(r[dc])[:10] < since]
+        rows = kept + new_rows
+    if old.get("header") != meta["header"] or old.get("rows") != rows:
+        os.makedirs(OUT, exist_ok=True)
+        out = {"sheet": meta["sheet"], "header": meta["header"], "rows": rows,
+               "asof": datetime.now(WAT).isoformat(timespec="minutes")}
+        with open(target, "w", encoding="utf-8") as f:
+            json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
+        print("built", meta["sheet"], len(rows), "rows from", label)
+    else:
+        print("no change in", meta["sheet"])
 
 
 def assemble():
@@ -84,25 +110,7 @@ def assemble():
             with open(os.path.join(sdir, done, fn), encoding="utf-8") as f:
                 chunks.append(json.load(f))
         meta = chunks[0]["meta"]
-        new_rows = [r for c in chunks for r in c["rows"]]
-        target = os.path.join(OUT, slug + ".json")
-        old = {}
-        if os.path.exists(target):
-            with open(target, encoding="utf-8") as f:
-                old = json.load(f)
-        rows = new_rows
-        if meta["mode"] == "window" and old.get("header") == meta["header"]:
-            dc, since = int(meta["datecol"]), str(meta["since"])
-            kept = [r for r in old.get("rows", []) if len(r) > dc and str(r[dc])[:10] and str(r[dc])[:10] < since]
-            rows = kept + new_rows
-        if old.get("header") != meta["header"] or old.get("rows") != rows:
-            out = {"sheet": meta["sheet"], "header": meta["header"], "rows": rows,
-                   "asof": datetime.now(WAT).isoformat(timespec="minutes")}
-            with open(target, "w", encoding="utf-8") as f:
-                json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
-            print("assembled", meta["sheet"], len(rows), "rows from run", done)
-        else:
-            print("no change in", meta["sheet"])
+        build(slug, meta, [r for c in chunks for r in c["rows"]], "run " + done)
         shutil.rmtree(sdir)  # this export and any older ones are finished
     if os.path.isdir(PARTS) and not os.listdir(PARTS):
         shutil.rmtree(PARTS)
