@@ -5,25 +5,30 @@ var w=window,d=document;
 function cls(t){return ' '+(t.getAttribute('class')||'')+' '}
 function size(t,o,ti){
   var c=cls(t),bl=c.indexOf(' bl ')>=0||c.indexOf(' an ')>=0,wt=+getComputedStyle(t).fontWeight||400;
-  if(/^Share Price/.test(ti))return bl?14:13;                       // prices; dates and volumes the same size
-  if(/^Net Production/.test(ti)){
-    if(bl)return o<14?12.5:13.5;                                     // 100% Production values; bar totals
-    return o<12?12:13;                                               // Plan label; dates
+  if(/^Share Price/.test(ti))return bl?15:14;                       // prices; dates and volumes the same size
+  if(/^YTD Share Price/.test(ti))return bl?14.5:13;               // high and low labels; axes
+  if(/^PAST DUE BY FACILITY/i.test(ti)){
+    if(bl)return 15;                                                 // amounts over the bars
+    return o>=15?13.5:o>=13.5?12.5:13;                               // facility names; second line; axis
   }
-  if(/^(Exchange Rate|Brent)/.test(ti))return bl?13.5:12.5;          // high and low labels; axes
+  if(/^Net Production/.test(ti)){
+    if(bl)return o<14?13.5:14.5;                                     // 100% Production values; bar totals
+    return o<12?12.5:13.5;                                           // Plan label; dates
+  }
+  if(/^(Exchange Rate|Brent)/.test(ti))return bl?14.5:13;          // high and low labels; axes
   if(/Wells/.test(ti)){
-    if(bl&&o>=17)return 15;                                          // well names
-    return bl?13.5:12;                                               // volumes; work type
+    if(bl&&o>=17)return 16;                                          // well names
+    return bl?14.5:13;                                               // volumes; work type
   }
   if(/^Inflows/.test(ti)){
     if(o<10)return o;                                                // label already fitted inside a small bar
-    if(o>=15&&wt<700)return 12.5;                                    // y axis
-    return Math.min(o,13.5);
+    if(o>=15&&wt<700)return 13;                                    // y axis
+    return Math.min(o+.5,14.5);
   }
   return 0;                                                          // other charts: leave as drawn
 }
 function fix(g){
-  var cd=g.closest('.cd'),h=cd&&cd.querySelector('h2'),ti=h?h.textContent.replace(/^\s*\d+\s*·\s*/,'').trim():'';
+  var cd=g.closest('.cd'),h=cd&&(cd.querySelector('h2')||cd.firstElementChild),ti=h&&h!==g&&!h.contains(g)?h.textContent.replace(/^\s*\d+\s*·\s*/,'').trim():'';
   if(!ti)return;
   [].forEach.call(g.querySelectorAll('text'),function(t){
     var o=t.getAttribute('data-mf0');

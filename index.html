@@ -194,12 +194,12 @@
   try { if (location.hash) history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
   var VALID = /^(ov|sp|pr|fx|oil|wl|fi|db|od)$/;
   (function () {
-    var nav = "", k = null, age = 30 * 60 * 1000;
-    try { var en = performance.getEntriesByType("navigation")[0]; nav = en ? en.type : ""; } catch (e) {}
+    // sessionStorage belongs to this browser tab only, so a new tab or window still starts on Overview,
+    // while a refresh of this tab keeps its page however long it has been open or idle.
+    var k = null;
     try { k = JSON.parse(sessionStorage.getItem("gce-keep") || "null"); } catch (e) {}
-    if (k && nav === "navigate" && !document.wasDiscarded && Date.now() - (k.at || 0) > age) k = null;
     var app = navigator.standalone === true || (window.matchMedia && matchMedia("(display-mode: standalone)").matches);
-    if (!k && app) { try { k = JSON.parse(localStorage.getItem("gce-keep") || "null"); } catch (e) {} if (k && Date.now() - (k.at || 0) > age) k = null; }
+    if (!k && app) { try { k = JSON.parse(localStorage.getItem("gce-keep") || "null"); } catch (e) {} }
     if (k) { if (VALID.test(k.tab || "")) TAB = k.tab; if (k.view === "desktop" || k.view === "mobile") KEEPVIEW = k.view; }
   })();
   function keep() {
@@ -207,7 +207,6 @@
     try { sessionStorage.setItem("gce-keep", v); } catch (e) {}
     try { localStorage.setItem("gce-keep", v); } catch (e) {}
   }
-  setInterval(function () { if (!document.hidden && started) keep(); }, 60 * 1000);
 
   // The report now runs from files on this site (app.html). Add ?src=powerbi to the address to open the old Power BI report instead.
   var SRC = "native";

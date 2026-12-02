@@ -24,6 +24,7 @@
   function fit() {
     var k = Math.min(innerWidth / SIZE[0], innerHeight / SIZE[1]);
     pg.style.transform = "translate(-50%,-50%) scale(" + k + ")";
+    window.__gmK = k;   // the page scale, so the report measures its charts in page pixels, not screen pixels
   }
   fit(); addEventListener("resize", fit);
 
@@ -33,7 +34,7 @@
   var CSSF = VIEW === "mobile"
     ? ["gm-master-css.css", "gm-master-css-plus.css", "gm-mobile-css.css", "gm-mobile-pages-css.css", "gm-mobile-finless-css.css", "gm-mobile-spark-css.css", "gm-mobile-header-css.css"]
     : ["gm-master-css.css", "gm-master-css-plus.css"];
-  var JSF = VIEW === "mobile" ? ["gm-script-nv.js", "gm-script-ts.js", "gm-script-lv.js", "gm-script-lb.js", "gm-script-mf.js"] : ["gm-script-nv.js", "gm-script-sd.js"];
+  var JSF = VIEW === "mobile" ? ["gm-script-nv.js", "gm-script-ts.js", "gm-script-lv.js", "gm-script-mf.js", "gm-script-lb.js"] : ["gm-script-nv.js", "gm-script-sd.js"];
   var engine = null, scripts = null, css = null, D = null, last = "";
   function lagosNow() { return new Date(Date.now() + 36e5); }
   function note(market, today) {
