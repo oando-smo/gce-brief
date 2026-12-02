@@ -2,15 +2,14 @@ name: Record OANDO intraday price
 
 on:
   schedule:
-    # Every 10 minutes, Monday to Friday, 09:00 to 17:00 Lagos time (08:00 to 16:00 UTC).
-    # NGX trades 10:00 to 14:30; the extra hours catch the open and the final updates.
-    - cron: "*/10 8-15 * * 1-5"
-    - cron: "0 16 * * 1-5"
+    # GitHub often runs scheduled jobs late, so the 15 minute Excel job also starts this one (see excel-sync.yml).
+    - cron: "*/30 8-13 * * 1-5"
   workflow_dispatch:
 
 permissions:
   contents: write
 
+# One recorder at a time. A newer request waits for the running one, so coverage is continuous.
 concurrency:
   group: intraday
   cancel-in-progress: false
@@ -18,20 +17,28 @@ concurrency:
 jobs:
   record:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: Fetch OANDO price
+      - name: Record every 8 minutes during NGX hours
         env:
           NGNMARKET_KEY: ${{ secrets.NGNMARKET_KEY }}
-        run: python3 scripts/record_intraday.py
-      - name: Save new point
         run: |
-          if [ -n "$(git status --porcelain data/intraday)" ]; then
-            git config user.name "Daily Situation bot"
-            git config user.email "actions@users.noreply.github.com"
-            git add data/intraday
-            git commit -m "OANDO intraday $(date -u +%H:%M) UTC"
-            git pull --rebase -q origin main
-            git push
-          fi
+          git config user.name "Daily Situation bot"
+          git config user.email "actions@users.noreply.github.com"
+          end=$(( $(date +%s) + 33*60 ))
+          while true; do
+            python3 -I scripts/record_intraday.py || true
+            if [ -n "$(git status --porcelain data/intraday)" ]; then
+              git add data/intraday
+              git commit -q -m "OANDO intraday $(date -u +%H:%M) UTC"
+              for i in $(seq 1 12); do
+                git pull --rebase -q origin main && git push -q && break
+                sleep $((RANDOM % 9 + 2))
+              done
+            fi
+            # stop after about 33 minutes, or once NGX hours are over (14:55 Lagos = 13:55 UTC)
+            [ "$(date -u +%H%M)" -ge 1356 ] && break
+            [ "$(date +%s)" -ge "$end" ] && break
+            sleep 480
+          done

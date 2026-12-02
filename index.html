@@ -153,7 +153,7 @@
   var PAGES = { desktop: "757e546a70041cee7320", mobile: "20fa2a5c7b44934a39e2" };
   // Report tabs. The key is filtered into the report's Nav table, which opens that tab of the master visual
   var TABS = [["ov","Overview"],["sp","Share Price"],["pr","Production"],["fx","FX & Rates"],["oil","Oil Price"],["wl","Wells"],["fi","Finance"],["db","Debt"],["od","Outlook"]];
-  var EVERY_MINUTES = 20;
+  var EVERY_MINUTES = 15;
   var FORCE = "";      // "" = pick by device, or "desktop" / "mobile"
 
   function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } }
@@ -192,7 +192,11 @@
   try { if (location.hash) history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
   var VALID = /^(ov|sp|pr|fx|oil|wl|fi|db|od)$/;
 
+  // The report now runs from files on this site (app.html). Add ?src=powerbi to the address to open the old Power BI report instead.
+  var SRC = "native";
+  try { if (new URLSearchParams(location.search).get("src") === "powerbi") SRC = "powerbi"; } catch (e) {}
   function urlFor(view, tab) {
+    if (SRC === "native") return "app.html?view=" + view + "&page=" + tab;
     return BASE + "&pageName=" + PAGES[view] + "&$filter=" + encodeURIComponent("Nav/Page eq '" + tab + "'");
   }
 
@@ -331,6 +335,8 @@
     var Fw = stage.clientWidth, Fh = stage.clientHeight, P = PAGE_SIZE[VIEW], fit = Math.min(Fw / P[0], Fh / P[1]);
     var k = s.iw > P[0] * fit * 1.1 ? fit : 1;          // visual drawn at page size and scaled down, or at screen size
     var ox = (Fw - s.iw * k) / 2 + NUDGE[VIEW][0], oy = (Fh - s.ih * k) / 2 + NUDGE[VIEW][1];
+    // Our own page reports the chart space in the frame's own pixels, already scaled, so it needs no adjusting
+    if (SRC === "native") { k = 1; ox = 0; oy = 0; }
     lvs.style.left = (ox + s.r[0] * k) + "px"; lvs.style.top = (oy + s.r[1] * k) + "px";
     lvs.style.width = (s.r[2] * k) + "px"; lvs.style.height = (s.r[3] * k) + "px";
     var c = s.c || [0, 0];
@@ -345,12 +351,15 @@
     }
     // Our own intraday chart (prices recorded from NGN Market) when that date has been recorded;
     // otherwise TradingView, whose span widens until the selected date is in view
-    var day = intraday(s.dt, s.td), own = day && day.points && day.points.length >= 2;
+    // From 1 December 2026 the chart is always our own recorded one; TradingView only serves dates up to 30 November 2026
+    var useOwn = /^\d{4}-\d{2}-\d{2}$/.test(s.dt || "") && s.dt > "2026-11-30";
+    var day = intraday(s.dt, s.td), has = day && day.points && day.points.length >= 1, own = useOwn || (day && day.points && day.points.length >= 2);
     var ic = document.getElementById("ich");
     if (own) {
       if (!ic) { ic = document.createElement("div"); ic.id = "ich"; lvs.appendChild(ic); }
       sized(ic); ic.style.display = "block";
-      drawIntra(ic, day, W / z, H / z);
+      if (has) drawIntra(ic, day, W / z, H / z);
+      else if (ic._key !== "none") { ic._key = "none"; ic.innerHTML = '<div style="height:100%;display:flex;align-items:center;justify-content:center;font:600 ' + Math.round(Math.max(13, Math.min(18, (W / z) / 34))) + 'px Helvetica,Arial,sans-serif;color:#6B6E80;text-align:center;padding:0 16px">' + (day === null && IDAY[s.dt] && IDAY[s.dt].busy ? "Loading prices..." : "No OANDO prices recorded yet for " + s.dt + ".") + '</div>'; }
       var tf = lvs.querySelector("iframe"); if (tf) tf.style.display = "none";
     } else {
       if (ic) ic.style.display = "none";
@@ -485,7 +494,7 @@
   buildTabs();
   detectView().then(function (v) {
     VIEW = v; markBar();
-    if (store(KEY) === "1" && !wantHelp) start();
+    if ((SRC === "native" || store(KEY) === "1") && !wantHelp) start();
     else { gate.classList.add("show"); if (wantHelp) document.getElementById("help").open = true; }
   });
 </script>

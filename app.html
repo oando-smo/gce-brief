@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Daily Situation Report</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #F5F6FA; }
+  #pg { position: absolute; left: 50%; top: 50%; transform-origin: 50% 50%; overflow: hidden; background: #F5F6FA; }
+  #pg .gm { height: 100% !important; }
+  #err { position: absolute; left: 0; right: 0; top: 40%; text-align: center; font: 15px Helvetica, Arial, sans-serif; color: #5A5D80; display: none; padding: 0 20px; }
+</style>
+</head>
+<body>
+<div id="pg"></div>
+<div id="err">The report data could not be loaded. Check your connection and use the refresh button.</div>
+<script>
+(function () {
+  var q = new URLSearchParams(location.search), VIEW = q.get("view") === "mobile" ? "mobile" : "desktop";
+  var PAGE = /^(ov|sp|pr|fx|oil|wl|fi|db|od)$/.test(q.get("page") || "") ? q.get("page") : "";
+  var SIZE = VIEW === "mobile" ? [720, 1340] : [1920, 1080];
+  var pg = document.getElementById("pg");
+  pg.style.width = SIZE[0] + "px"; pg.style.height = SIZE[1] + "px";
+  function fit() {
+    var k = Math.min(innerWidth / SIZE[0], innerHeight / SIZE[1]);
+    pg.style.transform = "translate(-50%,-50%) scale(" + k + ")";
+  }
+  fit(); addEventListener("resize", fit);
+
+  var stamp = Math.floor(Date.now() / 60000);
+  function txt(u) { return fetch(u + (u.indexOf("?") < 0 ? "?" : "&") + "t=" + stamp, { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error(u + " " + r.status); return r.text(); }); }
+  var E = "engine/src/";
+  // file names as the extractor wrote them
+  var CSSF = VIEW === "mobile"
+    ? ["gm-master-css.css", "gm-master-css-plus.css", "gm-mobile-css.css", "gm-mobile-pages-css.css", "gm-mobile-finless-css.css", "gm-mobile-spark-css.css", "gm-mobile-header-css.css"]
+    : ["gm-master-css.css", "gm-master-css-plus.css"];
+  var JSF = VIEW === "mobile" ? ["gm-script-nv.js", "gm-script-ts.js", "gm-script-lv.js"] : ["gm-script-nv.js", "gm-script-sd.js"];
+  Promise.all([
+    txt(E + "gm-master-script.js"),
+    Promise.all(CSSF.map(function (f) { return txt(E + f); })),
+    Promise.all(JSF.map(function (f) { return txt(E + f); })),
+    txt("data/site/prod.txt"), txt("data/market.json"), txt("data/site/news.txt"), txt("data/site/fin.txt"), txt("data/site/ops.txt"),
+    txt("data/site/meta.json").catch(function () { return "{}"; })
+  ]).then(function (r) {
+    var market = JSON.parse(r[4]), meta = {}; try { meta = JSON.parse(r[8]); } catch (e) {}
+    var now = new Date(Date.now() + 36e5);                       // Lagos time (UTC+1)
+    var today = now.toISOString().slice(0, 10);
+    var when = meta.ts ? new Date(new Date(meta.ts).getTime() + 36e5) : new Date(market.asof || Date.now());
+    if (isNaN(when)) when = now;
+    var mo = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][when.getUTCMonth()];
+    var h = when.getUTCHours(), ap = h >= 12 ? "PM" : "AM"; h = h % 12 || 12;
+    var ref = "Last refreshed: " + when.getUTCDate() + " " + mo + " " + when.getUTCFullYear() + ", " + h + ":" + ("0" + when.getUTCMinutes()).slice(-2) + " " + ap + " WAT";
+    var st = document.createElement("style");
+    st.textContent = r[1].join("") + ".gm .nv,.gm .rsv{display:none !important}" + (PAGE ? ".gm .hm{display:none !important}" : "");
+    document.head.appendChild(st);
+    pg.innerHTML = "<div class='gm" + (VIEW === "mobile" ? " gmm" : "") + "'></div>";
+    window.glNavPg = PAGE;
+    var engine = (0, eval)("(" + r[0] + ")");
+    engine(today, ref, { p: r[3], m: market.m, n: r[5], f: r[6], o: r[7] });
+    r[2].forEach(function (code) { (0, eval)(code); });
+  }).catch(function (e) { console.error(e); document.getElementById("err").style.display = "block"; });
+})();
+</script>
+</body>
+</html>

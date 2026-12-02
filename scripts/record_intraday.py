@@ -13,6 +13,13 @@ KEY = os.environ.get("NGNMARKET_KEY", "").strip()
 if not KEY:
     sys.exit("NGNMARKET_KEY secret is missing")
 
+# The NGN Market plan has a monthly call quota, so never call outside NGX hours:
+# Monday to Friday, 09:50 to 14:55 Lagos time. FORCE_RECORD=1 skips this check (manual test runs only).
+_now = datetime.now(WAT)
+if os.environ.get("FORCE_RECORD") != "1" and (_now.weekday() > 4 or not (9 * 60 + 50 <= _now.hour * 60 + _now.minute <= 14 * 60 + 55)):
+    print("Outside NGX hours (%s Lagos); no API call made" % _now.strftime("%a %H:%M"))
+    sys.exit(0)
+
 req = urllib.request.Request(
     "https://api.ngnmarket.com/v1/companies?search=" + SYMBOL + "&limit=20",
     headers={
@@ -23,6 +30,9 @@ req = urllib.request.Request(
 )
 try:
     with urllib.request.urlopen(req, timeout=30) as r:
+        for k, v in r.headers.items():  # the API reports the monthly quota in its headers
+            if any(w in k.lower() for w in ("limit", "remaining", "quota", "reset")):
+                print("API header", k + ":", v)
         body = json.load(r)
 except urllib.error.HTTPError as e:
     sys.exit("NGN Market answered HTTP %s: %s" % (e.code, e.read()[:400].decode("utf-8", "replace")))

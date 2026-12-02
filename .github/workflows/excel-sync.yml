@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   receive:
@@ -46,6 +47,7 @@ jobs:
           git pull --rebase -q origin main
           python3 -I scripts/site_data_prod.py
           python3 -I scripts/site_data_ops.py
+          date -u +'{"ts":"%Y-%m-%dT%H:%M:%SZ"}' > data/site/meta.json
           git add -A data/site
           if ! git diff --cached --quiet; then
             git commit -q -m "Site data $(date -u +%Y-%m-%d\ %H:%M) UTC"
@@ -54,20 +56,14 @@ jobs:
               sleep $((RANDOM % 9 + 2))
             done
           fi
-      - name: Record the OANDO price (backup for the scheduled recorder, which GitHub runs late)
+      - name: Start the OANDO price recorder (NGX hours only; it records every 8 minutes)
         continue-on-error: true
         env:
-          NGNMARKET_KEY: ${{ secrets.NGNMARKET_KEY }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          git pull --rebase -q origin main
-          python3 -I scripts/record_intraday.py
-          git add -A data/intraday
-          if ! git diff --cached --quiet; then
-            git commit -q -m "OANDO intraday $(date -u +%H:%M) UTC"
-            for i in $(seq 1 25); do
-              git pull --rebase -q origin main && git push -q && break
-              sleep $((RANDOM % 9 + 2))
-            done
+          h=$(date -u +%H%M); d=$(date -u +%u)
+          if [ "$d" -le 5 ] && [ "$h" -ge 0845 ] && [ "$h" -le 1350 ]; then
+            gh api -X POST repos/${{ github.repository }}/actions/workflows/intraday.yml/dispatches -f ref=main
           fi
       - name: Build the News string (at most every 30 minutes)
         continue-on-error: true
