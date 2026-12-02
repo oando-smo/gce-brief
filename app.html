@@ -67,12 +67,19 @@
     pg.appendChild(box);
     engine(today, ref, { p: d.p, m: market.m, n: d.n, f: d.f, o: d.o });
     if (old && old !== box) pg.removeChild(old);
-    if (keep.length) { putScrolls(keep); requestAnimationFrame(function () { putScrolls(keep); requestAnimationFrame(function () { putScrolls(keep); }); }); }
+    if (!first) {
+      // quiet update: finish every layout step now, before the screen repaints, so only changed numbers move
+      ["__glSdRun", "__glLvRun", "__gmTsRun", "__gmMfRun", "__gmLbRun"].forEach(function (f) { try { if (window[f]) window[f](); } catch (e) {} });
+      putScrolls(keep);
+      requestAnimationFrame(function () { putScrolls(keep); });
+    }
     if (first) scripts.forEach(function (code) { (0, eval)(code); });
   }
   function pathOf(el) { var a = []; while (el && el !== pg) { var i = 0, s = el; while ((s = s.previousElementSibling)) i++; a.unshift(i); el = el.parentElement; } return a; }
   function scrolls() { var r = [], all = pg.querySelectorAll("*"); for (var i = 0; i < all.length; i++) if (all[i].scrollTop > 0 || all[i].scrollLeft > 0) r.push([pathOf(all[i]), all[i].scrollTop, all[i].scrollLeft]); return r; }
   function putScrolls(k) { k.forEach(function (x) { var el = pg; for (var i = 0; i < x[0].length && el; i++) el = el.children[x[0][i]]; if (el) { el.scrollTop = x[1]; el.scrollLeft = x[2]; } }); }
+  // what the data says, not just how long it is: 45 becoming 46 must count as a change
+  function sig(d) { return [d.market, d.meta, d.p, d.n, d.f, d.o].join("\u0001") + "@" + lagosNow().toISOString().slice(0, 10); }
   function fetchAll(first) {
     var meta = txt("data/site/meta.json").catch(function () { return "{}"; });
     return Promise.all([txt("data/site/prod.txt"), txt("data/market.json"), txt("data/site/news.txt"), txt("data/site/fin.txt"), txt("data/site/ops.txt"), meta]).then(function (r) {
@@ -86,7 +93,7 @@
     fetchAll()
   ]).then(function (r) {
     engine = (0, eval)("(" + r[0] + ")"); css = r[1]; scripts = r[2]; D = r[3];
-    last = D.market.length + "|" + D.meta + "|" + D.p.length + D.n.length + D.f.length + D.o.length + "@" + lagosNow().toISOString().slice(0, 10);
+    last = sig(D);
     draw(D, true);
   }).catch(function (e) { console.error(e); document.getElementById("err").style.display = "block"; });
 
@@ -94,8 +101,8 @@
   function tick() {
     if (!engine || document.hidden) return;
     fetchAll().then(function (d) {
-      var k = d.market.length + "|" + d.meta + "|" + d.p.length + d.n.length + d.f.length + d.o.length + "@" + lagosNow().toISOString().slice(0, 10);
-      if (k !== last) { last = k; try { draw(d, false); } catch (e) { console.error(e); } }
+      var k = sig(d);
+      if (k !== last) { last = k; window.__gmC = null; try { draw(d, false); } catch (e) { console.error(e); } }
     }).catch(function () {});
   }
   setInterval(tick, 60 * 1000);
