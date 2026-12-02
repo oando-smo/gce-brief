@@ -1,0 +1,37 @@
+name: Refresh market data
+
+on:
+  schedule:
+    # Every 30 minutes on weekdays from 09:00 to 16:30 Lagos time (08:00 to 15:30 UTC), for prices during and just after trading.
+    - cron: "*/30 8-15 * * 1-5"
+    # Once a day at 06:00 Lagos time, every day, for the rates, reserves, inflation and overseas peers.
+    - cron: "0 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: market
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch market data
+        run: python3 -I scripts/fetch_market.py
+      - name: Save changes
+        run: |
+          if [ -n "$(git status --porcelain data)" ]; then
+            git config user.name "Daily Situation bot"
+            git config user.email "actions@users.noreply.github.com"
+            git add data/market.json data/market
+            git commit -m "Market data $(date -u +%Y-%m-%d\ %H:%M) UTC"
+            for i in 1 2 3; do
+              git pull --rebase -q origin main && git push && break
+              sleep 5
+            done
+          fi
