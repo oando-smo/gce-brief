@@ -88,30 +88,74 @@ def build(slug, meta, new_rows, label):
         print("no change in", meta["sheet"])
 
 
+def load_run(sdir, run):
+    """The chunks saved for one export: {part number: chunk}."""
+    out = {}
+    for fn in os.listdir(os.path.join(sdir, run)):
+        if fn.endswith(".json"):
+            try:
+                with open(os.path.join(sdir, run, fn), encoding="utf-8") as f:
+                    out[int(fn[:3])] = json.load(f)
+            except (ValueError, OSError):
+                pass
+    return out
+
+
+def same_shape(a, b):
+    ma, mb = a["meta"], b["meta"]
+    return all(ma.get(k) == mb.get(k) for k in ("parts", "header", "mode", "since", "datecol"))
+
+
 def assemble():
+    """Build each sheet from its newest export.
+
+    Power Automate sometimes fails to deliver one or two chunks of an export, which used to leave the sheet
+    stuck on an older copy. Now, if the newest export is missing a chunk, the gap is filled from earlier exports
+    of the same shape, but only from exports whose shared chunks are identical to the newest one (so the sheet
+    has not changed between them). An edit therefore shows as soon as two exports between them cover every chunk.
+    """
     if not os.path.isdir(PARTS):
         return
+    now = datetime.now(WAT)
     for slug in sorted(os.listdir(PARTS)):
         sdir = os.path.join(PARTS, slug)
-        runs = sorted(os.listdir(sdir))
-        done = None
-        for run in runs:  # newest complete run wins
-            files = sorted(os.listdir(os.path.join(sdir, run)))
-            if not files:
-                continue
-            with open(os.path.join(sdir, run, files[0]), encoding="utf-8") as f:
-                n = json.load(f)["meta"]["parts"]
-            if files == ["%03d.json" % i for i in range(1, n + 1)]:
-                done = run
-        if done is None:
+        runs = sorted(r for r in os.listdir(sdir) if os.path.isdir(os.path.join(sdir, r)))
+        loaded = [(r, load_run(sdir, r)) for r in runs]
+        loaded = [(r, c) for r, c in loaded if c]
+        if not loaded:
+            shutil.rmtree(sdir)
             continue
-        chunks = []
-        for fn in sorted(os.listdir(os.path.join(sdir, done))):
-            with open(os.path.join(sdir, done, fn), encoding="utf-8") as f:
-                chunks.append(json.load(f))
-        meta = chunks[0]["meta"]
-        build(slug, meta, [r for c in chunks for r in c["rows"]], "run " + done)
-        shutil.rmtree(sdir)  # this export and any older ones are finished
+        newest_run, newest = loaded[-1]
+        first = next(iter(newest.values()))
+        n = first["meta"]["parts"]
+        have = dict(newest)
+        used = [newest_run]
+        for run, chunks in reversed(loaded[:-1]):
+            if len(have) == n:
+                break
+            c0 = next(iter(chunks.values()))
+            if not same_shape(c0, first):
+                continue
+            shared = set(chunks) & set(have)
+            if any(chunks[k]["rows"] != have[k]["rows"] for k in shared):
+                break  # the sheet changed between these exports; older ones cannot fill the gap
+            for k, c in chunks.items():
+                have.setdefault(k, c)
+            used.append(run)
+        if len(have) == n and sorted(have) == list(range(1, n + 1)):
+            rows = [r for k in range(1, n + 1) for r in have[k]["rows"]]
+            build(slug, first["meta"], rows, "run " + " + ".join(used))
+            shutil.rmtree(sdir)  # this export and any older ones are finished
+            continue
+        # still incomplete: keep it for the next export, but drop exports older than six hours
+        for run in runs:
+            try:
+                age = (now.replace(tzinfo=None) - datetime.strptime(run[:12], "%Y%m%d%H%M")).total_seconds()
+            except ValueError:
+                age = 0
+            if run != newest_run and age > 6 * 3600:
+                shutil.rmtree(os.path.join(sdir, run), ignore_errors=True)
+        print("waiting for", slug, "chunks", sorted(set(range(1, n + 1)) - set(have)), "of", n)
     if os.path.isdir(PARTS) and not os.listdir(PARTS):
         shutil.rmtree(PARTS)
 
