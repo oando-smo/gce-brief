@@ -396,7 +396,7 @@
     var o = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '" style="display:block;font-family:Helvetica,Arial,sans-serif">';
     o += '<text x="' + L + '" y="' + (fs * 1.3) + '" font-size="' + (fs * 1.15) + '" font-weight="800" fill="#2E3092">OANDO ₦' + fmtN(last.y) +
          (ch != null ? ' <tspan fill="' + col + '" font-size="' + fs + '">' + (ch >= 0 ? "+" : "") + ch.toFixed(2) + '%</tspan>' : "") + '</text>';
-    o += '<text x="' + L + '" y="' + (fs * 2.6) + '" font-size="' + (fs * 0.8) + '" fill="#6B6E80">Updated ' + last.t + ' · NGN Market, about every 20 min' +
+    o += '<text x="' + L + '" y="' + (fs * 2.6) + '" font-size="' + (fs * 0.8) + '" fill="#6B6E80">Updated ' + last.t + ' · ' + (d.source && d.source !== "NGN Market" ? d.source : "NGN Market, about every 20 min") +
          (d.high != null ? ' · Day range ₦' + fmtN(d.low) + ' to ₦' + fmtN(d.high) : "") + '</text>';
     for (var i = 0; i <= 4; i++) {
       var v = lo + (hi - lo) * i / 4, yy = Y(v);
