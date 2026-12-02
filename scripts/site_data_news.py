@@ -164,7 +164,7 @@ def archive(kind):
 def main():
     # Google News live feed (Oando News)
     g = []
-    for q, tag, loc in (("Oando", "Oando", ("en-NG", "NG", "NG:en")), ("Brent crude oil price", "Crude", ("en-NG", "NG", "NG:en")), ("naira exchange rate CBN", "FX", ("en-NG", "NG", "NG:en"))):
+    for q, tag, loc in (("Oando", "Oando", ("en-NG", "NG", "NG:en")), ("Oando PLC", "Oando", ("en-NG", "NG", "NG:en")), ("Oando shares", "Oando", ("en-NG", "NG", "NG:en")), ("Brent crude oil price", "Crude", ("en-NG", "NG", "NG:en")), ("naira exchange rate CBN", "FX", ("en-NG", "NG", "NG:en"))):
         for r in rss(q, *loc):
             if not old_head(r["h"]):
                 g.append(dict(r, tag=tag, so=3))

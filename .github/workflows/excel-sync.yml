@@ -10,52 +10,40 @@ permissions:
   actions: write
 
 jobs:
+  # Each Excel chunk arrives as its own event, so several of these run at once. They only save their chunk.
   receive:
+    if: github.event_name == 'repository_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: Store this chunk
-        if: github.event_name == 'repository_dispatch'
-        run: python3 -I scripts/excel_sync.py store
-      - name: Save the chunk
+      - name: Store and save this chunk
         run: |
           git config user.name "Daily Situation bot"
           git config user.email "actions@users.noreply.github.com"
-          git add -A data/excel
-          if ! git diff --cached --quiet; then
+          for i in $(seq 1 30); do
+            git fetch -q origin main && git reset -q --hard origin/main
+            python3 -I scripts/excel_sync.py store
+            git add -A data/excel
+            git diff --cached --quiet && exit 0
             git commit -q -m "Excel chunk received"
-            for i in $(seq 1 25); do
-              git pull --rebase -q origin main && git push -q && break
-              sleep $((RANDOM % 9 + 2))
-            done
-          fi
-      - name: Build the sheet when every chunk is in
-        run: |
-          git pull --rebase -q origin main
-          python3 -I scripts/excel_sync.py assemble
-          git add -A data/excel
-          if ! git diff --cached --quiet; then
-            git commit -q -m "Excel data $(date -u +%Y-%m-%d\ %H:%M) UTC"
-            for i in $(seq 1 25); do
-              git pull --rebase -q origin main && git push -q && break
-              sleep $((RANDOM % 9 + 2))
-            done
-          fi
-      - name: Build the site data strings
-        run: |
-          git pull --rebase -q origin main
-          python3 -I scripts/site_data_prod.py
-          python3 -I scripts/site_data_ops.py
-          date -u +'{"ts":"%Y-%m-%dT%H:%M:%SZ"}' > data/site/meta.json
-          git add -A data/site
-          if ! git diff --cached --quiet; then
-            git commit -q -m "Site data $(date -u +%Y-%m-%d\ %H:%M) UTC"
-            for i in $(seq 1 25); do
-              git pull --rebase -q origin main && git push -q && break
-              sleep $((RANDOM % 9 + 2))
-            done
-          fi
+            git push -q origin HEAD:main && exit 0
+            sleep $((RANDOM % 7 + 2))
+          done
+          exit 1
+
+  # One build at a time: a newer build waiting in the queue replaces an older waiting one, which is fine
+  # because every build starts from the latest data on main.
+  build:
+    needs: receive
+    if: always() && (needs.receive.result == 'success' || needs.receive.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: site-build
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
       - name: Start the OANDO price recorder (NGX hours only; it records every 8 minutes)
         continue-on-error: true
         env:
@@ -65,18 +53,29 @@ jobs:
           if [ "$d" -le 5 ] && [ "$h" -ge 0845 ] && [ "$h" -le 1350 ]; then
             gh api -X POST repos/${{ github.repository }}/actions/workflows/intraday.yml/dispatches -f ref=main
           fi
-      - name: Build the News string (at most every 30 minutes)
+      - name: Build the news (every 15 minutes)
         continue-on-error: true
         run: |
-          git pull --rebase -q origin main
-          if [ ! -f data/site/news.txt ] || [ -n "$(find data/site/news.txt -mmin +30)" ]; then
-            python3 -I scripts/site_data_news.py
-            git add -A data/site
-            if ! git diff --cached --quiet; then
-              git commit -q -m "News data $(date -u +%Y-%m-%d\ %H:%M) UTC"
-              for i in $(seq 1 25); do
-                git pull --rebase -q origin main && git push -q && break
-                sleep $((RANDOM % 9 + 2))
-              done
-            fi
+          last=$(cat data/site/news_ts.txt 2>/dev/null || echo 0)
+          if [ $(( $(date +%s) - last )) -ge 840 ]; then
+            python3 -I scripts/site_data_news.py && cp data/site/news.txt /tmp/news.txt && date +%s > /tmp/news_ts.txt
           fi
+      - name: Build the sheets and site data, then save
+        run: |
+          git config user.name "Daily Situation bot"
+          git config user.email "actions@users.noreply.github.com"
+          for i in $(seq 1 30); do
+            git fetch -q origin main && git reset -q --hard origin/main
+            python3 -I scripts/excel_sync.py assemble
+            python3 -I scripts/site_data_prod.py
+            python3 -I scripts/site_data_ops.py
+            if [ -f /tmp/news.txt ]; then cp /tmp/news.txt data/site/news.txt; cp /tmp/news_ts.txt data/site/news_ts.txt; fi
+            git add -A data/excel data/site
+            git diff --cached --quiet && exit 0
+            date -u +'{"ts":"%Y-%m-%dT%H:%M:%SZ"}' > data/site/meta.json
+            git add -A data/site
+            git commit -q -m "Site data $(date -u +%Y-%m-%d\ %H:%M) UTC"
+            git push -q origin HEAD:main && exit 0
+            sleep $((RANDOM % 7 + 2))
+          done
+          exit 1
