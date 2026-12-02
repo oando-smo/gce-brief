@@ -435,6 +435,24 @@
   if (window.visualViewport) visualViewport.addEventListener("resize", placeLive);
   setInterval(placeLive, 1000);
 
+  // New version check: every 2 minutes ask GitHub Pages whether any site file has changed (a tiny HEAD request per file).
+  // index.html changed: reload this page. Anything else changed: load a fresh copy of the report behind the current one.
+  var VER_FILES = ["index.html", "app.html", "engine/src/gm-master-script.js", "engine/src/gm-script-nv.js", "engine/src/gm-script-ts.js", "engine/src/gm-script-lv.js", "engine/src/gm-script-sd.js"], VER = null;
+  function verCheck() {
+    if (document.hidden) return;
+    Promise.all(VER_FILES.map(function (f) {
+      return fetch(f + "?v=" + Date.now(), { method: "HEAD", cache: "no-store" }).then(function (r) { return f + "=" + (r.headers.get("etag") || r.headers.get("last-modified") || ""); }, function () { return f + "="; });
+    })).then(function (a) {
+      var now = {}; a.forEach(function (s) { var i = s.indexOf("="); now[s.slice(0, i)] = s.slice(i + 1); });
+      if (!VER) { VER = now; return; }
+      if (now["index.html"] && VER["index.html"] && now["index.html"] !== VER["index.html"]) { location.reload(); return; }
+      var ch = VER_FILES.some(function (f) { return now[f] && VER[f] && now[f] !== VER[f]; });
+      VER = now;
+      if (ch) reload(VIEW);
+    });
+  }
+  verCheck(); setInterval(verCheck, 2 * 60 * 1000);
+
   // ---- live OANDO chart (TradingView free widget) ----
   function liveUrl(range, interval) {
     return "https://www.tradingview-widget.com/embed-widget/advanced-chart/?locale=en&r=" + range + "#" + encodeURIComponent(JSON.stringify({

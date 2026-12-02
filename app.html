@@ -54,7 +54,7 @@
     note(market, today);
     if (first) {
       var st = document.createElement("style");
-      st.textContent = css.join("") + ".gm .nv,.gm .rsv{display:none !important}" + (PAGE ? ".gm .hm{display:none !important}" : "");
+      st.textContent = css.join("") + ".gm .nv,.gm .rsv,.gm .rf{display:none !important}" + (PAGE ? ".gm .hm{display:none !important}" : "");
       document.head.appendChild(st);
       window.glNavPg = PAGE;
     }
