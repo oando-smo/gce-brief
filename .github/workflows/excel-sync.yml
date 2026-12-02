@@ -41,3 +41,15 @@ jobs:
               sleep $((RANDOM % 9 + 2))
             done
           fi
+      - name: Build the site data strings
+        run: |
+          git pull --rebase -q origin main
+          python3 -I scripts/site_data_prod.py
+          git add -A data/site
+          if ! git diff --cached --quiet; then
+            git commit -q -m "Site data $(date -u +%Y-%m-%d\ %H:%M) UTC"
+            for i in $(seq 1 25); do
+              git pull --rebase -q origin main && git push -q && break
+              sleep $((RANDOM % 9 + 2))
+            done
+          fi
