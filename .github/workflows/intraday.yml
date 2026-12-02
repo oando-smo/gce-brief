@@ -3,7 +3,7 @@ name: Record OANDO intraday price
 on:
   schedule:
     # GitHub often runs scheduled jobs late, so the 15 minute Excel job also starts this one (see excel-sync.yml).
-    - cron: "*/30 8-13 * * 1-5"
+    - cron: "*/30 8-15 * * 1-5"
   workflow_dispatch:
 
 permissions:
@@ -40,8 +40,8 @@ jobs:
                 sleep $((RANDOM % 9 + 2))
               done
             fi
-            # stop after about 33 minutes, or once NGX hours are over (14:55 Lagos = 13:55 UTC)
-            [ "$(date -u +%H%M)" -ge 1356 ] && break
+            # stop after about 33 minutes, or once the recording window is over (17:00 Lagos = 16:00 UTC)
+            [ "$(date -u +%H%M)" -ge 1600 ] && break
             [ "$(date +%s)" -ge "$end" ] && break
             sleep 180
           done

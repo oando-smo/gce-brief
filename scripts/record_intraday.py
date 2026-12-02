@@ -3,7 +3,7 @@
 Main source: the StockBubbles NGX feed (free, no key, no monthly quota). It carries the last trade price and the
 time of the last trade, so a new point is added whenever OANDO trades. If that feed fails, NGN Market is used as a
 fallback (it has a monthly call quota, so it is only called when StockBubbles fails). Dates are Lagos time (UTC+1).
-Calls are only made Monday to Friday, 09:30 to 14:55 Lagos time; FORCE_RECORD=1 skips that check for manual tests.
+Calls are only made Monday to Friday, 09:30 to 17:00 Lagos time (late trades after the 14:30 close are kept); FORCE_RECORD=1 skips that check for manual tests.
 """
 import json, os, sys, urllib.error, urllib.request
 from datetime import datetime, timedelta, timezone
@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 WAT = timezone(timedelta(hours=1))
 SYMBOL = "OANDO"
 now = datetime.now(WAT)
-if os.environ.get("FORCE_RECORD") != "1" and (now.weekday() > 4 or not (9 * 60 + 30 <= now.hour * 60 + now.minute <= 14 * 60 + 55)):
+if os.environ.get("FORCE_RECORD") != "1" and (now.weekday() > 4 or not (9 * 60 + 30 <= now.hour * 60 + now.minute <= 17 * 60)):
     print("Outside NGX hours (%s Lagos); no call made" % now.strftime("%a %H:%M"))
     sys.exit(0)
 

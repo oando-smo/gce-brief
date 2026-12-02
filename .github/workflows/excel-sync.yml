@@ -50,7 +50,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           h=$(date -u +%H%M); d=$(date -u +%u)
-          if [ "$d" -le 5 ] && [ "$h" -ge 0845 ] && [ "$h" -le 1350 ]; then
+          if [ "$d" -le 5 ] && [ "$h" -ge 0845 ] && [ "$h" -le 1555 ]; then
             gh api -X POST repos/${{ github.repository }}/actions/workflows/intraday.yml/dispatches -f ref=main
           fi
       - name: Build the news (every 15 minutes)

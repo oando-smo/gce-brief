@@ -40,7 +40,7 @@
   function note(market, today) {
     // while the market is open the price card says "Live" and shows the time of the latest trade data
     var m = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})/.exec(market.asof || ""), n = lagosNow(), mins = n.getUTCHours() * 60 + n.getUTCMinutes();
-    var open = n.getUTCDay() >= 1 && n.getUTCDay() <= 5 && mins >= 9 * 60 + 55 && mins <= 14 * 60 + 40;
+    var open = n.getUTCDay() >= 1 && n.getUTCDay() <= 5 && mins >= 9 * 60 + 55 && mins <= 17 * 60;
     window.glNote = (open && m && m[1] === today) ? "Live " + m[2] + ":" + m[3] + " WAT, OANDO" : "";
   }
   function draw(d, first) {
