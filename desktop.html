@@ -437,7 +437,7 @@
 
   // New version check: every 2 minutes ask GitHub Pages whether any site file has changed (a tiny HEAD request per file).
   // index.html changed: reload this page. Anything else changed: load a fresh copy of the report behind the current one.
-  var VER_FILES = ["index.html", "app.html", "engine/src/gm-master-script.js", "engine/src/gm-script-nv.js", "engine/src/gm-script-ts.js", "engine/src/gm-script-lv.js", "engine/src/gm-script-sd.js"], VER = null;
+  var VER_FILES = ["index.html", "app.html", "engine/src/gm-master-script.js", "engine/src/gm-script-nv.js", "engine/src/gm-script-ts.js", "engine/src/gm-script-lv.js", "engine/src/gm-script-lb.js", "engine/src/gm-script-sd.js"], VER = null;
   function verCheck() {
     if (document.hidden) return;
     Promise.all(VER_FILES.map(function (f) {
