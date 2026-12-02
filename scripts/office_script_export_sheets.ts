@@ -6,6 +6,10 @@
 //
 // sinceDays: for the long daily sheets only the last sinceDays days are sent, and GitHub swaps just those
 // days into what it already holds. Use a big number (for example 5000) once to send everything.
+//
+// received: the text of data/excel/_fp.json from GitHub ({sheet: fingerprint} of what GitHub holds in full).
+// A sheet is sent only when its fingerprint differs, so an unchanged workbook sends nothing, and a sheet whose
+// last delivery was incomplete is sent again. Leave it empty ("{}") to send every sheet.
 
 interface SheetSpec {
   name: string;
@@ -23,7 +27,29 @@ function isoFromSerial(serial: number): string {
   return new Date(Math.round((serial - 25569) * 86400000)).toISOString().substring(0, 10);
 }
 
-function main(workbook: ExcelScript.Workbook, sinceDays: number = 3): string {
+// short fingerprint of a text (cyrb53, two 32 bit halves)
+function fingerprint(str: string): string {
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (h2 >>> 0).toString(16).padStart(8, "0") + (h1 >>> 0).toString(16).padStart(8, "0");
+}
+
+function main(workbook: ExcelScript.Workbook, sinceDays: number = 3, received: string = "{}"): string {
+  let have: { [sheet: string]: string } = {};
+  try {
+    const parsed: object = JSON.parse(received || "{}") as object;
+    if (parsed && typeof parsed === "object") {
+      have = parsed as { [sheet: string]: string };
+    }
+  } catch (e) {
+    have = {};
+  }
   const specs: SheetSpec[] = [
     { name: "JV REPORT", window: true },
     { name: "LAND AND SWAMP", window: true },
@@ -104,6 +130,12 @@ function main(workbook: ExcelScript.Workbook, sinceDays: number = 3): string {
       rows.push(row);
     }
 
+    // skip a sheet GitHub already holds exactly as it is now
+    const fp = fingerprint(JSON.stringify([spec.name, useWindow ? "window" : "replace", header, rows]));
+    if (have[spec.name] === fp) {
+      continue;
+    }
+
     // split into chunks that stay under MAX_CHARS
     const chunks: (string | number)[][][] = [];
     let cur: (string | number)[][] = [];
@@ -129,6 +161,7 @@ function main(workbook: ExcelScript.Workbook, sinceDays: number = 3): string {
         part: i + 1,
         parts: chunks.length,
         header: header,
+        fp: fp,
         rows: chunks[i]
       });
     }

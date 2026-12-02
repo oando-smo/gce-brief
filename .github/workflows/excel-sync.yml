@@ -67,6 +67,7 @@ jobs:
           for i in $(seq 1 30); do
             git fetch -q origin main && git reset -q --hard origin/main
             python3 -I scripts/excel_sync.py assemble
+            python3 -I scripts/excel_sync.py fps
             python3 -I scripts/site_data_prod.py
             python3 -I scripts/site_data_ops.py
             if [ -f /tmp/news.txt ]; then cp /tmp/news.txt data/site/news.txt; cp /tmp/news_ts.txt data/site/news_ts.txt; fi

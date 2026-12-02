@@ -54,7 +54,7 @@ def store():
     header, rows = p.get("header"), p.get("rows")
     if not isinstance(header, list) or not isinstance(rows, list):
         sys.exit("header and rows must be lists")
-    meta = {"sheet": sheet, "mode": mode, "since": p.get("since", ""), "datecol": p.get("datecol", 0), "parts": parts, "header": header}
+    meta = {"sheet": sheet, "mode": mode, "since": p.get("since", ""), "datecol": p.get("datecol", 0), "parts": parts, "header": header, "fp": str(p.get("fp", ""))[:40]}
     if parts == 1:  # one chunk holds the whole export, so build the sheet right away
         build(SHEETS[sheet], meta, rows, "one chunk")
         return
@@ -77,10 +77,13 @@ def build(slug, meta, new_rows, label):
         dc, since = int(meta["datecol"]), str(meta["since"])
         kept = [r for r in old.get("rows", []) if len(r) > dc and str(r[dc])[:10] and str(r[dc])[:10] < since]
         rows = kept + new_rows
-    if old.get("header") != meta["header"] or old.get("rows") != rows:
+    fp = meta.get("fp", "")
+    if old.get("header") != meta["header"] or old.get("rows") != rows or (fp and old.get("fp") != fp):
         os.makedirs(OUT, exist_ok=True)
         out = {"sheet": meta["sheet"], "header": meta["header"], "rows": rows,
-               "asof": datetime.now(WAT).isoformat(timespec="minutes")}
+               "asof": datetime.now(WAT).isoformat(timespec="minutes") if old.get("rows") != rows or not old.get("asof") else old["asof"]}
+        if fp:
+            out["fp"] = fp  # fingerprint the Office Script gave this export; it skips the sheet while this matches
         with open(target, "w", encoding="utf-8") as f:
             json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
         print("built", meta["sheet"], len(rows), "rows from", label)
@@ -160,5 +163,28 @@ def assemble():
         shutil.rmtree(PARTS)
 
 
+def fps():
+    """data/excel/_fp.json: {sheet: fingerprint} of every sheet received in full. Power Automate reads it and the
+    Office Script sends only sheets whose fingerprint differs (changed, or last delivery incomplete)."""
+    out = {}
+    for sheet, slug in SHEETS.items():
+        try:
+            with open(os.path.join(OUT, slug + ".json"), encoding="utf-8") as f:
+                fp = json.load(f).get("fp")
+        except (OSError, ValueError):
+            fp = None
+        if fp:
+            out[sheet] = fp
+    target = os.path.join(OUT, "_fp.json")
+    text = json.dumps(out, ensure_ascii=False, sort_keys=True)
+    try:
+        if open(target, encoding="utf-8").read() == text:
+            return
+    except OSError:
+        pass
+    with open(target, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
 if __name__ == "__main__":
-    {"store": store, "assemble": assemble}[sys.argv[1]]()
+    {"store": store, "assemble": assemble, "fps": fps}[sys.argv[1]]()
