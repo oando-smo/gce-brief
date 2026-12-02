@@ -27,38 +27,69 @@
   }
   fit(); addEventListener("resize", fit);
 
-  var stamp = Math.floor(Date.now() / 60000);
-  function txt(u) { return fetch(u + (u.indexOf("?") < 0 ? "?" : "&") + "t=" + stamp, { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error(u + " " + r.status); return r.text(); }); }
+  function txt(u) { return fetch(u + (u.indexOf("?") < 0 ? "?" : "&") + "t=" + Date.now(), { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error(u + " " + r.status); return r.text(); }); }
   var E = "engine/src/";
   // file names as the extractor wrote them
   var CSSF = VIEW === "mobile"
     ? ["gm-master-css.css", "gm-master-css-plus.css", "gm-mobile-css.css", "gm-mobile-pages-css.css", "gm-mobile-finless-css.css", "gm-mobile-spark-css.css", "gm-mobile-header-css.css"]
     : ["gm-master-css.css", "gm-master-css-plus.css"];
   var JSF = VIEW === "mobile" ? ["gm-script-nv.js", "gm-script-ts.js", "gm-script-lv.js"] : ["gm-script-nv.js", "gm-script-sd.js"];
+  var engine = null, scripts = null, css = null, D = null, last = "";
+  function lagosNow() { return new Date(Date.now() + 36e5); }
+  function note(market, today) {
+    // while the market is open the price card says "Live" and shows the time of the latest trade data
+    var m = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})/.exec(market.asof || ""), n = lagosNow(), mins = n.getUTCHours() * 60 + n.getUTCMinutes();
+    var open = n.getUTCDay() >= 1 && n.getUTCDay() <= 5 && mins >= 9 * 60 + 55 && mins <= 14 * 60 + 40;
+    window.glNote = (open && m && m[1] === today) ? "Live " + m[2] + ":" + m[3] + " WAT, OANDO" : "";
+  }
+  function draw(d, first) {
+    var market = JSON.parse(d.market), meta = {}; try { meta = JSON.parse(d.meta); } catch (e) {}
+    var now = lagosNow(), today = now.toISOString().slice(0, 10);
+    var when = meta.ts ? new Date(new Date(meta.ts).getTime() + 36e5) : new Date(market.asof || Date.now());
+    if (isNaN(when)) when = now;
+    var asof = new Date(market.asof || ""); if (!isNaN(asof) && asof > when) when = new Date(asof.getTime() + 36e5);
+    var mo = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][when.getUTCMonth()];
+    var h = when.getUTCHours(), ap = h >= 12 ? "PM" : "AM"; h = h % 12 || 12;
+    var ref = "Last refreshed: " + when.getUTCDate() + " " + mo + " " + when.getUTCFullYear() + ", " + h + ":" + ("0" + when.getUTCMinutes()).slice(-2) + " " + ap + " WAT";
+    note(market, today);
+    if (first) {
+      var st = document.createElement("style");
+      st.textContent = css.join("") + ".gm .nv,.gm .rsv{display:none !important}" + (PAGE ? ".gm .hm{display:none !important}" : "");
+      document.head.appendChild(st);
+      window.glNavPg = PAGE;
+    }
+    pg.innerHTML = "<div class='gm" + (VIEW === "mobile" ? " gmm" : "") + "'></div>";
+    engine(today, ref, { p: d.p, m: market.m, n: d.n, f: d.f, o: d.o });
+    if (first) scripts.forEach(function (code) { (0, eval)(code); });
+  }
+  function fetchAll(first) {
+    var meta = txt("data/site/meta.json").catch(function () { return "{}"; });
+    return Promise.all([txt("data/site/prod.txt"), txt("data/market.json"), txt("data/site/news.txt"), txt("data/site/fin.txt"), txt("data/site/ops.txt"), meta]).then(function (r) {
+      return { p: r[0], market: r[1], n: r[2], f: r[3], o: r[4], meta: r[5] };
+    });
+  }
   Promise.all([
     txt(E + "gm-master-script.js"),
     Promise.all(CSSF.map(function (f) { return txt(E + f); })),
     Promise.all(JSF.map(function (f) { return txt(E + f); })),
-    txt("data/site/prod.txt"), txt("data/market.json"), txt("data/site/news.txt"), txt("data/site/fin.txt"), txt("data/site/ops.txt"),
-    txt("data/site/meta.json").catch(function () { return "{}"; })
+    fetchAll()
   ]).then(function (r) {
-    var market = JSON.parse(r[4]), meta = {}; try { meta = JSON.parse(r[8]); } catch (e) {}
-    var now = new Date(Date.now() + 36e5);                       // Lagos time (UTC+1)
-    var today = now.toISOString().slice(0, 10);
-    var when = meta.ts ? new Date(new Date(meta.ts).getTime() + 36e5) : new Date(market.asof || Date.now());
-    if (isNaN(when)) when = now;
-    var mo = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][when.getUTCMonth()];
-    var h = when.getUTCHours(), ap = h >= 12 ? "PM" : "AM"; h = h % 12 || 12;
-    var ref = "Last refreshed: " + when.getUTCDate() + " " + mo + " " + when.getUTCFullYear() + ", " + h + ":" + ("0" + when.getUTCMinutes()).slice(-2) + " " + ap + " WAT";
-    var st = document.createElement("style");
-    st.textContent = r[1].join("") + ".gm .nv,.gm .rsv{display:none !important}" + (PAGE ? ".gm .hm{display:none !important}" : "");
-    document.head.appendChild(st);
-    pg.innerHTML = "<div class='gm" + (VIEW === "mobile" ? " gmm" : "") + "'></div>";
-    window.glNavPg = PAGE;
-    var engine = (0, eval)("(" + r[0] + ")");
-    engine(today, ref, { p: r[3], m: market.m, n: r[5], f: r[6], o: r[7] });
-    r[2].forEach(function (code) { (0, eval)(code); });
+    engine = (0, eval)("(" + r[0] + ")"); css = r[1]; scripts = r[2]; D = r[3];
+    last = D.market.length + "|" + D.meta + "|" + D.p.length + D.n.length + D.f.length + D.o.length + "@" + lagosNow().toISOString().slice(0, 10);
+    draw(D, true);
   }).catch(function (e) { console.error(e); document.getElementById("err").style.display = "block"; });
+
+  // Live: look for new data every minute and redraw in place only when something changed (keeps the page, overlays and scroll)
+  function tick() {
+    if (!engine || document.hidden) return;
+    fetchAll().then(function (d) {
+      var k = d.market.length + "|" + d.meta + "|" + d.p.length + d.n.length + d.f.length + d.o.length;
+      var minuteNow = Math.floor(lagosNow().getTime() / 60000), lastDay = (last.split("@")[1] || "");
+      if (k !== last || lastDay !== lagosNow().toISOString().slice(0, 10)) { last = k + "@" + lagosNow().toISOString().slice(0, 10); try { draw(d, false); } catch (e) { console.error(e); } }
+    }).catch(function () {});
+  }
+  setInterval(tick, 60 * 1000);
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) tick(); });
 })();
 </script>
 </body>
