@@ -6,6 +6,7 @@
 //
 // sinceDays: for the long daily sheets only the last sinceDays days are sent, and GitHub swaps just those
 // days into what it already holds. Use a big number (for example 5000) once to send everything.
+// WELLS always sends at least its own days value (10), so a bigger sinceDays still widens it.
 //
 // received: the text of data/excel/_fp.json from GitHub ({sheet: fingerprint} of what GitHub holds in full).
 // A sheet is sent only when its fingerprint differs, so an unchanged workbook sends nothing, and a sheet whose
@@ -14,6 +15,7 @@
 interface SheetSpec {
   name: string;
   window: boolean;
+  days?: number; // overrides sinceDays for this sheet
 }
 
 const MAX_CHARS = 38000; // keeps every GitHub event under its size limit
@@ -54,7 +56,7 @@ function main(workbook: ExcelScript.Workbook, received: string, sinceDays: numbe
     { name: "JV REPORT", window: true },
     { name: "LAND AND SWAMP", window: true },
     { name: "PRODUCTION SUMMARY", window: true },
-    { name: "WELLS", window: true },
+    { name: "WELLS", window: true, days: 10 },
     { name: "production plan", window: false },
     { name: "Value Realisation", window: false },
     { name: "Debt Profile", window: false },
@@ -65,7 +67,7 @@ function main(workbook: ExcelScript.Workbook, received: string, sinceDays: numbe
 
   // Lagos time is UTC+1
   const lagosNow = new Date(Date.now() + 3600000);
-  const since = new Date(lagosNow.getTime() - sinceDays * 86400000).toISOString().substring(0, 10);
+  const sinceFor = (days: number): string => new Date(lagosNow.getTime() - days * 86400000).toISOString().substring(0, 10);
   const run = lagosNow.toISOString().replace(/[-:T]/g, "").substring(0, 12) + Math.floor(Math.random() * 1296).toString(36);
   const out: object[] = [];
 
@@ -92,6 +94,7 @@ function main(workbook: ExcelScript.Workbook, received: string, sinceDays: numbe
       }
     }
     const useWindow = spec.window && dateCol >= 0;
+    const since = sinceFor(spec.days !== undefined ? Math.max(spec.days, sinceDays) : sinceDays);
 
     const rows: (string | number)[][] = [];
     let carry = "";
