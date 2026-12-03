@@ -188,6 +188,26 @@ def yahoo(sym, since="2000-01-01"):
     return out, cur
 
 
+def yahoo_live(sym):
+    """Latest price of a futures contract from the free Yahoo Finance chart feed (no key, a few minutes behind the exchange).
+    Returns {date: price} for the date of the last trade, so it overwrites that day's row from the daily history."""
+    last = None
+    for host in ("query1", "query2"):
+        try:
+            res = jget("https://%s.finance.yahoo.com/v8/finance/chart/%s?interval=1m&range=1d" % (host, urllib.parse.quote(sym)))["chart"]["result"][0]
+            break
+        except Exception as e:
+            last = e
+    else:
+        raise last
+    meta = res["meta"]
+    price, ts = meta.get("regularMarketPrice"), meta.get("regularMarketTime")
+    if not price or not ts or price <= 0:
+        raise RuntimeError("no live price for " + sym)
+    d = (datetime(1970, 1, 1) + timedelta(seconds=ts + meta.get("gmtoffset", 0))).date().isoformat()
+    return {d: round(price, 2)}
+
+
 PEERS = [("GENL.L", "Genel", "LSE", 1), ("SEPL.L", "Seplat LSE", "LSE", 3), ("TLW.L", "Tullow", "LSE", 6), ("OAO.JO", "Oando JSE", "JSE", 7),
          ("ENQ.L", "EnQuest", "LSE", 9), ("KOS", "Kosmos", "NYSE", 10), ("HBR.L", "Harbour", "LSE", 11), ("MER.TO", "Meren", "TSX", 12)]
 
@@ -324,6 +344,13 @@ def main():
     if "--live" in sys.argv:  # quick refresh of the latest OANDO price only (used every few minutes in NGX hours)
         run("live", cache, src_live)
         run("snapshot", cache, src_snapshot, merge=False)
+        return finish(cache)
+    if "--ticks" in sys.argv:  # Brent and WTI latest price (used every few minutes in office hours)
+        run("brent", cache, lambda: yahoo_live("BZ=F"))
+        run("wti", cache, lambda: yahoo_live("CL=F"))
+        return finish(cache)
+    if "--fx" in sys.argv:  # official CBN exchange rate (published once a day, so checked every 15 minutes)
+        run("fx", cache, src_fx)
         return finish(cache)
     run("sa", cache, src_stockanalysis)
     run("naija", cache, src_naijaticker)
