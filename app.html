@@ -43,6 +43,22 @@
     var open = n.getUTCDay() >= 1 && n.getUTCDay() <= 5 && mins >= 9 * 60 + 55 && mins <= 17 * 60;
     window.glNote = (open && m && m[1] === today) ? "Live " + m[2] + ":" + m[3] + " WAT, OANDO" : "";
   }
+  // What the viewer has chosen on screen (tier, period, date, toggles, open panels, scroll) is saved for this browser tab,
+  // so if the report is ever loaded again (a site update, a refresh, a sleeping phone) it comes back exactly as it was
+  var KEY = "gce-state-" + VIEW, saved = "";
+  function snapshot() { return JSON.stringify({ s: window.__gmS, fl: window.__glFL, pvd: window.__glSpPvD, pv: window.__glSpPv, spc: window.__glSpcD, sc: scrolls() }); }
+  function save() { if (!window.__gmS) return; try { var v = snapshot(); if (v !== saved) { saved = v; sessionStorage.setItem(KEY, v); } } catch (e) {} }
+  // a new day must not wipe the toggles: only a viewer who was on "today" moves on to the new date
+  function roll(S, today) { if (S && S.t !== today) { if (S.d === S.t) { S.d = today; S.cm = today.slice(0, 8) + "01"; } S.t = today; } }
+  function restore(today) {
+    var k = null; try { k = JSON.parse(sessionStorage.getItem(KEY) || "null"); } catch (e) {}
+    if (!k || !k.s || k.s.v !== 3) return [];
+    var S = k.s; roll(S, today);
+    var same = !PAGE || PAGE === S.pg;
+    if (!same) { S.pg = PAGE; S.deal = null; S.ovl = null; S.spc = false; S.cal = 0; S.wkp = 0; }
+    window.__gmS = S; window.__glFL = k.fl; window.__glSpPvD = k.pvd; window.__glSpPv = k.pv; window.__glSpcD = same ? k.spc : 0;
+    return same ? k.sc || [] : [];
+  }
   function draw(d, first) {
     var market = JSON.parse(d.market), meta = {}; try { meta = JSON.parse(d.meta); } catch (e) {}
     var now = lagosNow(), today = now.toISOString().slice(0, 10);
@@ -60,7 +76,8 @@
       window.glNavPg = PAGE;
     }
     // a redraw keeps the page that is open and where each panel was scrolled to
-    var keep = first ? [] : scrolls();
+    var keep = first ? restore(today) : scrolls();
+    if (!first) roll(window.__gmS, today);
     if (!first && window.__gmS && window.__gmS.pg) window.glNavPg = window.__gmS.pg;
     var old = pg.firstChild, box = document.createElement("div");
     box.className = "gm" + (VIEW === "mobile" ? " gmm" : "");
@@ -73,13 +90,19 @@
       putScrolls(keep);
       requestAnimationFrame(function () { putScrolls(keep); });
     }
-    if (first) scripts.forEach(function (code) { (0, eval)(code); });
+    if (first) {
+      scripts.forEach(function (code) { (0, eval)(code); });
+      if (keep.length) requestAnimationFrame(function () { putScrolls(keep); });
+      setInterval(save, 500);
+      addEventListener("click", function () { setTimeout(save, 0); }, true);
+      addEventListener("pagehide", save);
+    }
   }
   function pathOf(el) { var a = []; while (el && el !== pg) { var i = 0, s = el; while ((s = s.previousElementSibling)) i++; a.unshift(i); el = el.parentElement; } return a; }
   function scrolls() { var r = [], all = pg.querySelectorAll("*"); for (var i = 0; i < all.length; i++) if (all[i].scrollTop > 0 || all[i].scrollLeft > 0) r.push([pathOf(all[i]), all[i].scrollTop, all[i].scrollLeft]); return r; }
   function putScrolls(k) { k.forEach(function (x) { var el = pg; for (var i = 0; i < x[0].length && el; i++) el = el.children[x[0][i]]; if (el) { el.scrollTop = x[1]; el.scrollLeft = x[2]; } }); }
   // what the data says, not just how long it is: 45 becoming 46 must count as a change
-  function sig(d) { return [d.market, d.meta, d.p, d.n, d.f, d.o].join("\u0001") + "@" + lagosNow().toISOString().slice(0, 10); }
+  function sig(d) { return [d.market, d.p, d.n, d.f, d.o].join("\u0001") + "@" + lagosNow().toISOString().slice(0, 10); }
   function fetchAll(first) {
     var meta = txt("data/site/meta.json").catch(function () { return "{}"; });
     return Promise.all([txt("data/site/prod.txt"), txt("data/market.json"), txt("data/site/news.txt"), txt("data/site/fin.txt"), txt("data/site/ops.txt"), meta]).then(function (r) {
@@ -97,12 +120,24 @@
     draw(D, true);
   }).catch(function (e) { console.error(e); document.getElementById("err").style.display = "block"; });
 
+  // never redraw under a finger: wait until the viewer has stopped touching or scrolling
+  var busyAt = 0, held = false, waiting = null;
+  ["touchstart", "touchmove", "wheel", "scroll", "pointerdown", "keydown"].forEach(function (n) { addEventListener(n, function () { busyAt = Date.now(); }, { capture: true, passive: true }); });
+  addEventListener("touchstart", function () { held = true; }, { capture: true, passive: true });
+  ["touchend", "touchcancel"].forEach(function (n) { addEventListener(n, function () { held = false; busyAt = Date.now(); }, { capture: true, passive: true }); });
+  function apply() {
+    if (!waiting) return;
+    if (held || Date.now() - busyAt < 2500) { setTimeout(apply, 700); return; }
+    var d = waiting; waiting = null;
+    var k = sig(d); if (k === last) return;
+    last = k; window.__gmC = null; try { draw(d, false); } catch (e) { console.error(e); }
+  }
+
   // Live: look for new data every minute and redraw in place only when something changed (keeps the page, overlays and scroll)
   function tick() {
     if (!engine || document.hidden) return;
     fetchAll().then(function (d) {
-      var k = sig(d);
-      if (k !== last) { last = k; window.__gmC = null; try { draw(d, false); } catch (e) { console.error(e); } }
+      if (sig(d) !== last) { var idle = !waiting; waiting = d; if (idle) apply(); }
     }).catch(function () {});
   }
   setInterval(tick, 60 * 1000);

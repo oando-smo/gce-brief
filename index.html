@@ -452,20 +452,35 @@
   if (window.visualViewport) visualViewport.addEventListener("resize", placeLive);
   setInterval(placeLive, 1000);
 
-  // New version check: every 2 minutes ask GitHub Pages whether any site file has changed (a tiny HEAD request per file).
+  // New version check: every 2 minutes see whether the CONTENT of any site file has changed.
+  // GitHub Pages restamps every file on each publish, and the live data is published every few minutes, so the file's
+  // date or tag alone says nothing. When the tag moves, the file is read and compared; only a real difference counts.
   // index.html changed: reload this page. Anything else changed: load a fresh copy of the report behind the current one.
-  var VER_FILES = ["index.html", "app.html", "engine/src/gm-master-script.js", "engine/src/gm-script-nv.js", "engine/src/gm-script-ts.js", "engine/src/gm-script-lv.js", "engine/src/gm-script-lb.js", "engine/src/gm-script-sd.js", "engine/src/gm-script-mf.js"], VER = null;
+  var VER_FILES = ["index.html", "app.html", "engine/src/gm-master-script.js", "engine/src/gm-script-nv.js", "engine/src/gm-script-ts.js", "engine/src/gm-script-lv.js", "engine/src/gm-script-lb.js", "engine/src/gm-script-sd.js", "engine/src/gm-script-mf.js",
+    "engine/src/gm-master-css.css", "engine/src/gm-master-css-plus.css", "engine/src/gm-mobile-css.css", "engine/src/gm-mobile-pages-css.css",
+    "engine/src/gm-mobile-finless-css.css", "engine/src/gm-mobile-spark-css.css", "engine/src/gm-mobile-header-css.css"], VER = {}, verBusy = false;
+  function verOne(f) {
+    var u = function () { return f + "?v=" + Date.now(); }, old = VER[f];
+    return fetch(u(), { method: "HEAD", cache: "no-store" }).then(function (r) {
+      var tag = r.ok ? (r.headers.get("etag") || r.headers.get("last-modified") || "") : "";
+      if (!r.ok || (old && tag && old.tag === tag)) return false;
+      return fetch(u(), { cache: "no-store" }).then(function (g) {
+        if (!g.ok) return false;
+        return g.text().then(function (body) {
+          if (!body) return false;
+          VER[f] = { tag: tag, body: body };
+          return !!old && old.body !== body;
+        });
+      });
+    }).catch(function () { return false; });
+  }
   function verCheck() {
-    if (document.hidden) return;
-    Promise.all(VER_FILES.map(function (f) {
-      return fetch(f + "?v=" + Date.now(), { method: "HEAD", cache: "no-store" }).then(function (r) { return f + "=" + (r.headers.get("etag") || r.headers.get("last-modified") || ""); }, function () { return f + "="; });
-    })).then(function (a) {
-      var now = {}; a.forEach(function (s) { var i = s.indexOf("="); now[s.slice(0, i)] = s.slice(i + 1); });
-      if (!VER) { VER = now; return; }
-      if (now["index.html"] && VER["index.html"] && now["index.html"] !== VER["index.html"]) { keep(); location.reload(); return; }
-      var ch = VER_FILES.some(function (f) { return now[f] && VER[f] && now[f] !== VER[f]; });
-      VER = now;
-      if (ch) reload(VIEW);
+    if (document.hidden || verBusy) return;
+    verBusy = true;
+    Promise.all(VER_FILES.map(verOne)).then(function (ch) {
+      verBusy = false;
+      if (ch[0]) { keep(); location.reload(); return; }
+      if (ch.indexOf(true) >= 0) reload(VIEW);
     });
   }
   verCheck(); setInterval(verCheck, 2 * 60 * 1000);
