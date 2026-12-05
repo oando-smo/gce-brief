@@ -292,6 +292,15 @@
     show(); markBar(); placeLive();
   }
 
+  // Switching between Desktop and Mobile keeps the chosen date, tier and period
+  function report(view, fn) { try { var w = frames[view] && frames[view].el.contentWindow; if (w && w[fn]) w[fn](); } catch (e) {} }
+  function switchView(v) {
+    if (v === VIEW) return;
+    report(VIEW, "__gceSave");
+    VIEW = v; open();
+    report(VIEW, "__gceSync");
+  }
+
   // Load a fresh copy behind the current one on the current tab, then swap, so the screen never goes blank
   function reload(view, now) {
     var rec = frames[view]; if (!rec || rec.next) return;
@@ -317,6 +326,7 @@
   // Messages from the master visual: it is drawn, and which page it is showing
   window.addEventListener("message", function (e) {
     var d = e.data;
+    if (d && d.gce === "tap") { clearMark(); return; }
     if (e.source === liveWin) { liveOk = true; liveEr.classList.remove("show"); return; }
     if (d && d.gce === "live") { openLive(); return; }
     if (d && d.gce === "slot") { for (var sv in frames) if (inside(frames[sv].el.contentWindow, e.source, 0)) { var was = slots[sv]; d.at = Date.now(); d.hb = !!(was && (was.hb || JSON.stringify(was.r) === JSON.stringify(d.r) && was.show === d.show)); slots[sv] = d; placeLive(); } return; }
@@ -410,6 +420,8 @@
   function clock(m) { return ("0" + Math.floor(m / 60)).slice(-2) + ":" + ("0" + (m % 60)).slice(-2); }
   // One chart, two panels on the same time line: the price on top, and underneath a waterfall of the volume
   // building up in 15 minute steps. Volume first reported at 16:00, all in one go, is a striped block.
+  function clearMark() { var el = document.getElementById("ich"); if (el && el._clear && el._sel != null) el._clear(); }
+  document.addEventListener("pointerdown", function (e) { var el = document.getElementById("ich"); if (el && !el.contains(e.target)) clearMark(); }, true);
   function drawIntra(el, d, w, h) {
     var key = JSON.stringify([d.date, d.updated, d.points.length, Math.round(w), Math.round(h)]);
     if (el._key === key) return; el._key = key;
@@ -524,7 +536,8 @@
       var r = svg.getBoundingClientRect(), px = (e.clientX - r.left) * w / r.width;
       el._sel = Math.round(Math.max(first, Math.min(last.x, x0 + (px - L) / (w - L - R) * (x1 - x0)))); mark();
     }
-    function clear() { el._sel = null; mark(); }
+    function clear() { clearTimeout(timer); el._sel = null; mark(); }
+    el._clear = clear;
     // a finger that moves up or down is scrolling the page, so hand that movement to the report underneath
     var down = null;
     function scrollReport(dy) {
@@ -623,7 +636,7 @@
   // ---- clicks ----
   document.getElementById("bar").addEventListener("click", function (e) {
     var t = e.target.closest(".tab"); if (t) { TAB = t.getAttribute("data-t"); open(); return; }
-    var s = e.target.closest("#sw button"); if (s) { VIEW = s.getAttribute("data-v"); open(); return; }
+    var s = e.target.closest("#sw button"); if (s) { switchView(s.getAttribute("data-v")); return; }
     if (e.target.closest("#brand")) { TAB = "ov"; open(); return; }
     if (e.target.closest("#rl")) { reload(VIEW); }
   });
