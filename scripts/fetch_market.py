@@ -283,6 +283,30 @@ MPR = [("2023-07-25", 18.75), ("2024-02-27", 22.75), ("2024-03-26", 24.75), ("20
        ("2024-09-24", 27.25), ("2024-11-26", 27.5), ("2025-09-23", 27.0), ("2026-02-24", 26.5), ("2026-09-22", 23.0)]
 
 
+def src_mpr():
+    """Live policy rate: read the CBN "Key Decisions" page and keep every MPC decision made after the last one in MPR above.
+    The rate in each decision is the first rate named in its first bullet (retain / raise / reduce / reset ... to or at X per cent).
+    The row key is the last day of the meeting, the same as the dates in MPR."""
+    html = get("https://www.cbn.gov.ng/MonetaryPolicy/Decisions.html", accept="text/html")
+    last = MPR[-1][0]
+    mon = {m.lower(): i + 1 for i, m in enumerate(MONTHS)}
+    out = {}
+    for blk in re.split(r"Key Decisions of the Central Bank of Nigeria Monetary Policy\s+Committee", html)[1:]:
+        head = re.sub(r"<[^>]+>", " ", blk[:200])
+        m = re.match(r"\s*([A-Za-z]+)\s+(\d{1,2})(?:\s*(?:-|and)\s*(?:[A-Za-z]+\s+)?(\d{1,2}))?\s*,?\s*(\d{4})", head)
+        li = re.search(r"<li>(.*?)</li>", blk, re.S | re.I)
+        if not m or not li or m.group(1).lower() not in mon:
+            continue
+        r = re.search(r"\b(?:to|at)\s+(\d{1,2}(?:\.\d+)?)\s*(?:per\s*cent|%)", re.sub(r"<[^>]+>", " ", li.group(1)), re.I)
+        if not r:
+            continue
+        rate = float(r.group(1))
+        d = date(int(m.group(4)), mon[m.group(1).lower()], int(m.group(3) or m.group(2))).isoformat()
+        if d > last and 0 < rate < 60:
+            out[d] = rate
+    return out
+
+
 # ---------------------------------------------------------------- build the string
 def build(cache):
     g = lambda k: cache.get(k, {})
@@ -304,7 +328,14 @@ def build(cache):
     fx = g("fx")
     sec3 = [F.join([d, rd(v[0], 2), rd(v[1], 2), rd(v[2], 2)]) for d, v in sorted(fx.items()) if d >= "2023-01-01" and v[0] is not None]
     sec4 = [d + F + rd(v, 3) for d, v in sorted(g("reserves").items()) if d >= "2024-06-01"]
-    sec5 = [d + F + raw(v) for d, v in MPR]
+    mpr = dict(MPR)
+    mpr.update({d: v for d, v in g("mpr").items() if d > MPR[-1][0]})
+    steps, prev_rate = [], None
+    for d, v in sorted(mpr.items()):  # a meeting that kept the rate is not a new step
+        if v != prev_rate:
+            steps.append((d, v))
+        prev_rate = v
+    sec5 = [d + F + raw(v) for d, v in steps]
     sec6 = [F.join([d, raw(v[0]), raw(v[1])]) for d, v in sorted(g("inflation").items()) if d >= "2023-01-01"]
 
     def yearly(series, val):
@@ -366,6 +397,7 @@ def main():
     run("fx", cache, src_fx)
     run("reserves", cache, src_reserves)
     run("inflation", cache, src_inflation)
+    run("mpr", cache, src_mpr)
     for sym, name, venue, _ in PEERS:
         try:
             rows, cur = yahoo(sym, since="2025-01-01")
