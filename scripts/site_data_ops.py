@@ -273,6 +273,10 @@ def to_date(label, snap):
     t = txt(label).strip()
     if t == "" or t.upper() == "TBD":
         return None
+    if re.match(r"^\d{4}-\d{2}-\d{2}", t):  # Excel sends a real date as 2026-12-08
+        return date.fromisoformat(t[:10])
+    if re.match(r"^\d{5}(\.0+)?$", t):  # or as a serial number
+        return date(1899, 12, 30) + timedelta(days=int(float(t)))
     for fmt in ("%d %b %Y", "%d %B %Y"):  # a full date with its year, such as 30 Jan 2027
         try:
             return datetime.strptime(t, fmt).date()
@@ -344,6 +348,8 @@ def finance_initiatives():
             tier = "TIER 1"
         label = None if blank(r["DATE EXPECTED"]) or txt(r["DATE EXPECTED"]).strip() == "" else txt(r["DATE EXPECTED"]).strip()
         due = to_date(r["DATE EXPECTED"], iso(r["DATE"]))
+        if label and due and re.match(r"^(\d{4}-\d{2}-\d{2}|\d{5}(\.0+)?)", label):
+            label = "%d %s" % (due.day, due.strftime("%b")) + ("" if due.year == int(iso(r["DATE"])[:4]) else " %d" % due.year)
         rank = {"TIER 1": 1, "TIER 2": 2, "COMPLETED": 9}.get(tier, 5)
         key = "%d|%s|%04d|%s" % (rank, due.strftime("%Y%m%d") if due else "99991231", i, deal)
         out.append({"upd": iso(r["DATE"]), "tier": tier, "sort": i, "key": key, "deal": deal, "short": short_of(deal),
