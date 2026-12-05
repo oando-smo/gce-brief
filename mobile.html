@@ -16,7 +16,7 @@
 <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
 <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
 <style>
-  html, body { margin: 0; height: 100%; background: #2E3092; overflow: hidden; font-family: Helvetica, Arial, sans-serif; }
+  html, body { margin: 0; height: 100%; background: #2E3092; overflow: hidden; font-family: Helvetica, Arial, sans-serif; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   #bar { position: absolute; left: 0; right: 0; top: 0; z-index: 5; background: #2E3092; color: #fff;
          padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
          box-shadow: 0 2px 6px rgba(15,17,60,.25); }
@@ -187,10 +187,25 @@
     return Promise.resolve(guess);
   }
 
-  // Every fresh open starts on Overview
-  var VIEW = "desktop", TAB = "ov";
+  // Every fresh open starts on Overview. Any refresh (the browser's refresh button or pull down, the site
+  // updating itself, or the phone reloading a page it put to sleep) stays on the page that was open.
+  var VIEW = "desktop", TAB = "ov", KEEPVIEW = "";
   try { if (location.hash) history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
   var VALID = /^(ov|sp|pr|fx|oil|wl|fi|db|od)$/;
+  (function () {
+    // sessionStorage belongs to this browser tab only, so a new tab or window still starts on Overview,
+    // while a refresh of this tab keeps its page however long it has been open or idle.
+    var k = null;
+    try { k = JSON.parse(sessionStorage.getItem("gce-keep") || "null"); } catch (e) {}
+    var app = navigator.standalone === true || (window.matchMedia && matchMedia("(display-mode: standalone)").matches);
+    if (!k && app) { try { k = JSON.parse(localStorage.getItem("gce-keep") || "null"); } catch (e) {} }
+    if (k) { if (VALID.test(k.tab || "")) TAB = k.tab; if (k.view === "desktop" || k.view === "mobile") KEEPVIEW = k.view; }
+  })();
+  function keep() {
+    var v = JSON.stringify({ tab: TAB, view: VIEW, at: Date.now() });
+    try { sessionStorage.setItem("gce-keep", v); } catch (e) {}
+    try { localStorage.setItem("gce-keep", v); } catch (e) {}
+  }
 
   // The report now runs from files on this site (app.html). Add ?src=powerbi to the address to open the old Power BI report instead.
   var SRC = "native";
@@ -214,6 +229,7 @@
   }
   function placeStage() { document.getElementById("stage").style.top = document.getElementById("bar").offsetHeight + "px"; }
   function markBar() {
+    if (started) keep();
     var b = document.querySelectorAll(".tab");
     for (var i = 0; i < b.length; i++) b[i].classList.toggle("on", b[i].getAttribute("data-t") === TAB);
     var s = document.querySelectorAll("#sw button");
@@ -292,7 +308,7 @@
     rec.swap = swap;
     f.onload = function () { setTimeout(function () { swap(false); }, 12000); };
   }
-  function due(rec) { return Date.now() - rec.at >= EVERY_MINUTES * 60 * 1000; }
+  function due(rec) { if (SRC === "native") return false; return Date.now() - rec.at >= EVERY_MINUTES * 60 * 1000; }
   // Each reload makes Power BI sign the viewer in again, so only reload while the page is visible
   setInterval(function () { var r = frames[VIEW]; if (!document.hidden && r && r.ready && due(r)) reload(VIEW); }, 60 * 1000);
   document.addEventListener("visibilitychange", function () { var r = frames[VIEW]; if (!document.hidden && r && r.ready && due(r)) reload(VIEW); });
@@ -389,66 +405,180 @@
   }
   function fmtN(v) { return v == null ? "" : v.toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
   function hm(t) { var a = String(t).split(":"); return (+a[0]) * 60 + (+a[1] || 0); }
+  function mil(v) { return v >= 1e9 ? (v / 1e9).toFixed(2) + "bn" : v >= 1e6 ? (v / 1e6).toFixed(1) + "m" : v >= 1e3 ? Math.round(v / 1e3) + "k" : String(Math.round(v)); }
+  function clock(m) { return ("0" + Math.floor(m / 60)).slice(-2) + ":" + ("0" + (m % 60)).slice(-2); }
+  // One chart, two panels on the same time line: the price on top, and underneath a waterfall of the volume
+  // building up in 15 minute steps. Volume first reported at 16:00, all in one go, is a striped block.
   function drawIntra(el, d, w, h) {
-    var key = JSON.stringify([d.updated, d.points.length, Math.round(w), Math.round(h)]);
+    var key = JSON.stringify([d.date, d.updated, d.points.length, Math.round(w), Math.round(h)]);
     if (el._key === key) return; el._key = key;
-    var pts = d.points.map(function (p) { return { x: hm(p.t), y: p.p, t: p.t }; });
+    if (el._day !== d.date) { el._day = d.date; el._sel = null; }
+    var pts = d.points.map(function (p) { return { x: hm(p.t), y: p.p, t: p.t, v: p.v }; });
     var pc0 = d.prev_close;
     // start the line at yesterday's close at the 10:00 open so it runs from there to the latest price
-    if (pc0 != null && pts.length && pts[0].x > 600) pts.unshift({ x: 600, y: pc0, t: "10:00", anchor: 1 });
+    if (pc0 != null && pts.length && pts[0].x > 600) pts.unshift({ x: 600, y: pc0, t: "10:00", anchor: 1, v: 0 });
+    // volume: the feed gives the running total for the day
+    var slots = [], bySlot = {}, run = 0, late = 0;
+    pts.forEach(function (p) {
+      if (p.v == null || p.anchor) return;
+      var add = Math.max(0, p.v - run - late); if (!add) return;
+      if (p.x >= 960) { late += add; return; }
+      var k = Math.floor(p.x / 15) * 15, s = bySlot[k];
+      if (!s) { s = bySlot[k] = { k: k, from: run, to: run }; slots.push(s); }
+      run += add; s.to = run;
+    });
+    var total = run + late, hasVol = total > 0;
     var last = pts[pts.length - 1], pc = d.prev_close, ch = pc ? (last.y / pc - 1) * 100 : d.change_pct;
     var up = ch == null || ch >= 0, col = up ? "#0E8A5F" : "#C0392B";
-    var x0 = Math.min(600, pts[0].x), x1 = Math.max(870, last.x);
+    var x0 = Math.min(600, pts[0].x), x1 = late ? Math.max(1000, last.x) : Math.max(870, last.x);
     var vals = pts.map(function (p) { return p.y; }).concat([pc, d.high, d.low].filter(function (v) { return v != null; }));
     var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals), pad = (hi - lo) * 0.12 || hi * 0.02 || 1;
     lo -= pad; hi += pad;
-    var fs = Math.max(12, Math.min(16, w / 34)), L = fs * 1.8, R = fs * 4.2, T = fs * 3.6, B = fs * 2;
+    var fs = Math.max(11, Math.min(16, w / 34)), L = fs * 0.8, R = fs * 4.2, T = fs * 3.6, B = fs * 2;
+    var all = h - T - B, VH = hasVol ? Math.max(70, all * 0.34) : 0, head = hasVol ? fs * (w < 430 ? 3.4 : 2.2) : 0;
+    var PB = T + all - VH - head, VT = PB + head, VB = h - B;   // price bottom, volume top and bottom
     var X = function (m) { return L + (m - x0) / (x1 - x0) * (w - L - R); };
-    var Y = function (v) { return T + (hi - v) / (hi - lo) * (h - T - B); };
-    var o = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '" style="display:block;font-family:Helvetica,Arial,sans-serif">';
-    o += '<text x="' + L + '" y="' + (fs * 1.3) + '" font-size="' + (fs * 1.15) + '" font-weight="800" fill="#2E3092">OANDO ₦' + fmtN(last.y) +
-         (ch != null ? ' <tspan fill="' + col + '" font-size="' + fs + '">' + (ch >= 0 ? "+" : "") + ch.toFixed(2) + '%</tspan>' : "") + '</text>';
-    o += '<text x="' + L + '" y="' + (fs * 2.6) + '" font-size="' + (fs * 0.8) + '" fill="#6B6E80">Updated ' + last.t + ' · ' + (/StockBubbles/.test(d.source || "") ? (w < 520 ? "NGX trades" : "NGX trades, updated every few minutes") : d.source && d.source !== "NGN Market" ? d.source : "NGN Market, about every 20 min") +
-         (d.high != null ? ' · Day range ₦' + fmtN(d.low) + ' to ₦' + fmtN(d.high) : "") + '</text>';
+    var Y = function (v) { return T + (hi - v) / (hi - lo) * (PB - T); };
+    var vmax = (run || total) * (late ? 1.3 : 1.12);
+    var YV = function (v) { return VB - v / vmax * (VB - VT); };
+    function txt(x, y, s, size, fill, extra) { return '<text x="' + x + '" y="' + y + '" font-size="' + size + '" fill="' + fill + '"' + (extra || "") + '>' + s + '</text>'; }
+    var sub = 'Updated ' + last.t + ' · ' + (/StockBubbles/.test(d.source || "") ? "NGX trades" : d.source && d.source !== "NGN Market" ? d.source : "NGN Market") +
+      (d.high != null ? ' · Day range ₦' + fmtN(d.low) + ' to ₦' + fmtN(d.high) : "");
+    var o = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '" style="display:block;font-family:Helvetica,Arial,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none;cursor:crosshair">';
+    o += '<defs><pattern id="vstripe" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#0B72C4"/><rect width="2.5" height="6" fill="#fff"/></pattern></defs>';
+    o += '<rect x="0" y="0" width="' + w + '" height="' + h + '" fill="#fff"/>';
+    o += txt(L, fs * 1.3, 'OANDO ₦' + fmtN(last.y) + (ch != null ? ' <tspan fill="' + col + '" font-size="' + fs + '">' + (ch >= 0 ? "+" : "") + ch.toFixed(2) + '%</tspan>' : ""), fs * 1.15, "#2E3092", ' font-weight="800"');
+    o += '<g class="sub">' + txt(L, fs * 2.6, sub, fs * 0.8, "#6B6E80") + '</g>';
     for (var i = 0; i <= 4; i++) {
       var v = lo + (hi - lo) * i / 4, yy = Y(v);
       o += '<line x1="' + L + '" x2="' + (w - R) + '" y1="' + yy + '" y2="' + yy + '" stroke="#EEF0F6"/>';
-      o += '<text x="' + (w - R + 6) + '" y="' + (yy + fs * 0.3) + '" font-size="' + (fs * 0.8) + '" fill="#6B6E80">' + fmtN(v) + '</text>';
+      o += txt(w - R + 6, yy + fs * 0.3, fmtN(v), fs * 0.8, "#6B6E80");
     }
-    for (var m = Math.ceil(x0 / 60) * 60; m <= x1; m += 60) {
-      o += '<text x="' + X(m) + '" y="' + (h - fs * 0.6) + '" font-size="' + (fs * 0.8) + '" fill="#6B6E80" text-anchor="middle">' + (m / 60) + ':00</text>';
-    }
+    for (var m = Math.ceil(x0 / 60) * 60; m <= x1; m += 60) o += txt(X(m), h - fs * 0.6, (m / 60) + ':00', fs * 0.8, "#6B6E80", ' text-anchor="middle"');
     if (pc != null) {
       o += '<line x1="' + L + '" x2="' + (w - R) + '" y1="' + Y(pc) + '" y2="' + Y(pc) + '" stroke="#9A9CAB" stroke-dasharray="4 4"/>';
-      o += '<text x="' + (L + 4) + '" y="' + (Y(pc) - 5) + '" font-size="' + (fs * 0.75) + '" fill="#6B6E80">Prev close ₦' + fmtN(pc) + '</text>';
+      o += txt(L + 4, Y(pc) - 5, 'Prev close ₦' + fmtN(pc), fs * 0.75, "#6B6E80");
     }
     var line = pts.map(function (p) { return X(p.x).toFixed(1) + "," + Y(p.y).toFixed(1); }).join(" ");
     o += '<polygon points="' + X(pts[0].x).toFixed(1) + "," + Y(lo) + " " + line + " " + X(last.x).toFixed(1) + "," + Y(lo) + '" fill="' + col + '" fill-opacity=".10"/>';
     o += '<polyline points="' + line + '" fill="none" stroke="' + col + '" stroke-width="2.4" stroke-linejoin="round"/>';
-    pts.forEach(function (p) { if (p.anchor) return; o += '<circle cx="' + X(p.x) + '" cy="' + Y(p.y) + '" r="2.6" fill="' + col + '"/>'; });
     o += '<circle cx="' + X(last.x) + '" cy="' + Y(last.y) + '" r="5" fill="' + col + '" stroke="#fff" stroke-width="2"/>';
     o += '<rect x="' + (w - R + 2) + '" y="' + (Y(last.y) - fs * 0.75) + '" width="' + (R - 4) + '" height="' + (fs * 1.5) + '" rx="3" fill="' + col + '"/>';
-    o += '<text x="' + (w - R / 2) + '" y="' + (Y(last.y) + fs * 0.3) + '" font-size="' + (fs * 0.8) + '" fill="#fff" text-anchor="middle" font-weight="700">' + fmtN(last.y) + '</text>';
-    el.innerHTML = o + '</svg>';
+    o += txt(w - R / 2, Y(last.y) + fs * 0.3, fmtN(last.y), fs * 0.8, "#fff", ' text-anchor="middle" font-weight="700"');
+    if (hasVol) {
+      var ty = PB + fs * 1.3;
+      o += txt(L, ty, 'Volume traded: ' + mil(total) + ' shares', fs * 0.9, "#2E3092", ' font-weight="700"');
+      if (late) {
+        var ky = w < 430 ? ty + fs * 1.3 : ty, kx = w < 430 ? L : w - R - fs * 16;
+        o += '<rect x="' + kx + '" y="' + (ky - fs * 0.72) + '" width="' + (fs * 0.8) + '" height="' + (fs * 0.8) + '" fill="url(#vstripe)"/>';
+        var lt = 'Added at day end: ' + mil(late), nx2 = kx + fs * 1.1 + lt.length * fs * 0.42 + fs;
+        o += txt(kx + fs * 1.1, ky, lt, fs * 0.8, "#3A3D5C");
+        o += '<rect x="' + nx2 + '" y="' + (ky - fs * 0.72) + '" width="' + (fs * 0.8) + '" height="' + (fs * 0.8) + '" fill="#2E3092"/>' + txt(nx2 + fs * 1.1, ky, 'Day total', fs * 0.8, "#3A3D5C");
+      }
+      for (var g = 0; g <= 2; g++) {
+        var gv = (run || total) * g / 2, gy = YV(gv);
+        o += '<line x1="' + L + '" x2="' + (w - R) + '" y1="' + gy + '" y2="' + gy + '" stroke="#EEF0F6"/>' + txt(w - R + 6, gy + fs * 0.3, g ? mil(gv) : "0", fs * 0.75, "#6B6E80");
+      }
+      var bw = Math.max(2, X(x0 + 12) - X(x0));
+      var big = slots.slice().sort(function (a, b) { return (b.to - b.from) - (a.to - a.from); }).slice(0, w > 600 ? 3 : 0);
+      slots.forEach(function (s, n) {
+        var top = YV(s.to), ht = Math.max(1, YV(s.from) - top);
+        o += '<rect class="vb" data-k="' + s.k + '" x="' + X(s.k + 1.5) + '" y="' + top + '" width="' + bw + '" height="' + ht + '" fill="#0B72C4"/>';
+        var nx = n + 1 < slots.length ? X(slots[n + 1].k + 1.5) : (late ? X(961) : null);
+        if (nx != null) o += '<line x1="' + (X(s.k + 1.5) + bw) + '" x2="' + nx + '" y1="' + top + '" y2="' + top + '" stroke="#9A9CAB" stroke-width="0.8"/>';
+        if (big.indexOf(s) >= 0) o += txt(X(s.k + 7.5), top - 4, "+" + mil(s.to - s.from), fs * 0.72, "#3A3D5C", ' text-anchor="middle"');
+      });
+      if (late) {
+        var cut = function (x, wd) { var cy = VT + (VB - VT) * 0.12; return '<line x1="' + (x - 2) + '" x2="' + (x + wd + 2) + '" y1="' + (cy + 3) + '" y2="' + (cy - 3) + '" stroke="#fff" stroke-width="4"/>'; };
+        var lw = Math.max(5, X(x0 + 14) - X(x0)), a = X(961), t = X(981);
+        o += '<rect x="' + a + '" y="' + VT + '" width="' + lw + '" height="' + (YV(run) - VT) + '" fill="url(#vstripe)"/>' + cut(a, lw);
+        o += '<rect x="' + t + '" y="' + VT + '" width="' + lw + '" height="' + (VB - VT) + '" fill="#2E3092"/>' + cut(t, lw);
+      }
+    }
+    o += '<g class="xh" style="pointer-events:none"></g></svg>';
+    el.innerHTML = o;
+
+    // ---- touch or hover: the price and volume as they stood at that time of the day ----
+    var svg = el.firstChild, xh = svg.querySelector(".xh"), subEl = svg.querySelector(".sub"), timer = null;
+    var first = pts[0].x;
+    function tag(cx, cy, s, wd) {
+      var th = fs * 1.5; return '<rect x="' + (cx - wd / 2) + '" y="' + (cy - th / 2) + '" width="' + wd + '" height="' + th + '" rx="3" fill="#2E3092"/>' + txt(cx, cy + fs * 0.3, s, fs * 0.8, "#fff", ' text-anchor="middle" font-weight="700"');
+    }
+    function mark() {
+      var m = el._sel;
+      [].forEach.call(svg.querySelectorAll(".vb"), function (r) { r.setAttribute("fill", m != null && +r.getAttribute("data-k") === Math.floor(m / 15) * 15 ? "#F26B3A" : "#0B72C4"); });
+      if (m == null) { xh.innerHTML = ""; subEl.style.display = ""; return; }
+      m = Math.max(first, Math.min(last.x, m));
+      var p = pts[0]; for (var i = 0; i < pts.length && pts[i].x <= m; i++) p = pts[i];   // the last trade at or before that time
+      var cx = X(m), cy = Y(p.y), s = '<line x1="' + cx + '" x2="' + cx + '" y1="' + T + '" y2="' + VB + '" stroke="#2E3092" stroke-dasharray="3 3"/>';
+      s += '<line x1="' + L + '" x2="' + (w - R) + '" y1="' + cy + '" y2="' + cy + '" stroke="#2E3092" stroke-dasharray="3 3"/>';
+      s += '<circle cx="' + cx + '" cy="' + cy + '" r="6" fill="#2E3092" stroke="#fff" stroke-width="2"/>';
+      s += tag(w - R / 2, cy, fmtN(p.y), R - 4);
+      s += tag(Math.max(L + fs * 1.8, Math.min(w - R - fs * 1.8, cx)), h - fs * 0.95, clock(m), fs * 3.4);
+      s += '<rect x="0" y="' + (fs * 1.7) + '" width="' + w + '" height="' + (fs * 1.45) + '" fill="#fff"/>';
+      s += txt(L, fs * 2.75, 'At ' + clock(m) + ' the price was ₦' + fmtN(p.y) + (p.v ? (w < 430 ? ' · ' + mil(p.v) + ' traded' : ' · ' + mil(p.v) + ' shares traded by then') : ""), fs * 0.95, "#2E3092", ' font-weight="800"');
+      subEl.style.display = "none"; xh.innerHTML = s;
+    }
+    function pick(e) {
+      var r = svg.getBoundingClientRect(), px = (e.clientX - r.left) * w / r.width;
+      el._sel = Math.round(Math.max(first, Math.min(last.x, x0 + (px - L) / (w - L - R) * (x1 - x0)))); mark();
+    }
+    function clear() { el._sel = null; mark(); }
+    // a finger that moves up or down is scrolling the page, so hand that movement to the report underneath
+    var down = null;
+    function scrollReport(dy) {
+      var f = frames[VIEW]; if (!f) return;
+      try { var a = f.el.contentDocument.querySelectorAll(".gm *"); for (var i = 0; i < a.length; i++) if (a[i].scrollHeight > a[i].clientHeight + 20 && /auto|scroll/.test(f.el.contentWindow.getComputedStyle(a[i]).overflowY)) { a[i].scrollTop += dy / (f.el.contentWindow.__gmK || 1); return; } } catch (err) {}
+    }
+    svg.addEventListener("pointerdown", function (e) { clearTimeout(timer); down = { x: e.clientX, y: e.clientY, ly: e.clientY, mode: "" }; try { svg.setPointerCapture(e.pointerId); } catch (err) {} if (e.pointerType === "mouse") pick(e); });
+    svg.addEventListener("pointermove", function (e) {
+      if (e.pointerType === "mouse") { pick(e); return; }
+      if (!down) return;
+      if (!down.mode) { var dx = Math.abs(e.clientX - down.x), dy = Math.abs(e.clientY - down.y); if (dx > 6 || dy > 6) down.mode = dy > dx ? "scroll" : "scrub"; }
+      if (down.mode === "scrub") pick(e);
+      else if (down.mode === "scroll") { scrollReport(down.ly - e.clientY); down.ly = e.clientY; placeLive(); }
+    });
+    svg.addEventListener("pointerup", function (e) {
+      if (e.pointerType !== "mouse") { if (down && !down.mode) pick(e); timer = setTimeout(clear, 10000); }
+      down = null;
+    });
+    svg.addEventListener("pointercancel", function () { down = null; });
+    svg.addEventListener("pointerleave", function (e) { if (e.pointerType === "mouse") clear(); });
+    mark();
   }
   window.addEventListener("resize", placeLive);
   if (window.visualViewport) visualViewport.addEventListener("resize", placeLive);
   setInterval(placeLive, 1000);
 
-  // New version check: every 2 minutes ask GitHub Pages whether any site file has changed (a tiny HEAD request per file).
+  // New version check: every 2 minutes see whether the CONTENT of any site file has changed.
+  // GitHub Pages restamps every file on each publish, and the live data is published every few minutes, so the file's
+  // date or tag alone says nothing. When the tag moves, the file is read and compared; only a real difference counts.
   // index.html changed: reload this page. Anything else changed: load a fresh copy of the report behind the current one.
-  var VER_FILES = ["index.html", "app.html", "engine/src/gm-master-script.js", "engine/src/gm-script-nv.js", "engine/src/gm-script-ts.js", "engine/src/gm-script-lv.js", "engine/src/gm-script-lb.js", "engine/src/gm-script-sd.js"], VER = null;
+  var VER_FILES = ["index.html", "app.html", "engine/src/gm-master-script.js", "engine/src/gm-script-nv.js", "engine/src/gm-script-ts.js", "engine/src/gm-script-lv.js", "engine/src/gm-script-lb.js", "engine/src/gm-script-sd.js", "engine/src/gm-script-mf.js",
+    "engine/src/gm-master-css.css", "engine/src/gm-master-css-plus.css", "engine/src/gm-mobile-css.css", "engine/src/gm-mobile-pages-css.css",
+    "engine/src/gm-mobile-finless-css.css", "engine/src/gm-mobile-spark-css.css", "engine/src/gm-mobile-header-css.css"], VER = {}, verBusy = false;
+  function verOne(f) {
+    var u = function () { return f + "?v=" + Date.now(); }, old = VER[f];
+    return fetch(u(), { method: "HEAD", cache: "no-store" }).then(function (r) {
+      var tag = r.ok ? (r.headers.get("etag") || r.headers.get("last-modified") || "") : "";
+      if (!r.ok || (old && tag && old.tag === tag)) return false;
+      return fetch(u(), { cache: "no-store" }).then(function (g) {
+        if (!g.ok) return false;
+        return g.text().then(function (body) {
+          if (!body) return false;
+          VER[f] = { tag: tag, body: body };
+          return !!old && old.body !== body;
+        });
+      });
+    }).catch(function () { return false; });
+  }
   function verCheck() {
-    if (document.hidden) return;
-    Promise.all(VER_FILES.map(function (f) {
-      return fetch(f + "?v=" + Date.now(), { method: "HEAD", cache: "no-store" }).then(function (r) { return f + "=" + (r.headers.get("etag") || r.headers.get("last-modified") || ""); }, function () { return f + "="; });
-    })).then(function (a) {
-      var now = {}; a.forEach(function (s) { var i = s.indexOf("="); now[s.slice(0, i)] = s.slice(i + 1); });
-      if (!VER) { VER = now; return; }
-      if (now["index.html"] && VER["index.html"] && now["index.html"] !== VER["index.html"]) { location.reload(); return; }
-      var ch = VER_FILES.some(function (f) { return now[f] && VER[f] && now[f] !== VER[f]; });
-      VER = now;
-      if (ch) reload(VIEW);
+    if (document.hidden || verBusy) return;
+    verBusy = true;
+    Promise.all(VER_FILES.map(verOne)).then(function (ch) {
+      verBusy = false;
+      if (ch[0]) { keep(); location.reload(); return; }
+      if (ch.indexOf(true) >= 0) reload(VIEW);
     });
   }
   verCheck(); setInterval(verCheck, 2 * 60 * 1000);
