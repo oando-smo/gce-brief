@@ -456,7 +456,7 @@
     function txt(x, y, s, size, fill, extra) { return '<text x="' + x + '" y="' + y + '" font-size="' + size + '" fill="' + fill + '"' + (extra || "") + '>' + s + '</text>'; }
     var sub = 'Updated ' + last.t + ' · ' + (/StockBubbles/.test(d.source || "") ? "NGX trades" : d.source && d.source !== "NGN Market" ? d.source : "NGN Market") +
       (d.high != null ? ' · Day range ₦' + fmtN(d.low) + ' to ₦' + fmtN(d.high) : "");
-    var o = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '" style="display:block;font-family:Helvetica,Arial,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none;cursor:crosshair">';
+    var o = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '" style="display:block;font-family:Helvetica,Arial,sans-serif;touch-action:pinch-zoom;user-select:none;-webkit-user-select:none;cursor:crosshair">';
     o += '<defs><pattern id="vstripe" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#0B72C4"/><rect width="2.5" height="6" fill="#fff"/></pattern></defs>';
     o += '<rect x="0" y="0" width="' + w + '" height="' + h + '" fill="#fff"/>';
     o += txt(L, fs * 1.3, 'OANDO ₦' + fmtN(last.y) + (ch != null ? ' <tspan fill="' + col + '" font-size="' + fs + '">' + (ch >= 0 ? "+" : "") + ch.toFixed(2) + '%</tspan>' : ""), fs * 1.15, "#2E3092", ' font-weight="800"');
@@ -493,13 +493,21 @@
       }
       var bw = Math.max(2, X(x0 + 12) - X(x0));
       var big = slots.slice().sort(function (a, b) { return (b.to - b.from) - (a.to - a.from); }).slice(0, w > 600 ? 3 : 0);
+      var labels = [];
       slots.forEach(function (s, n) {
         var top = YV(s.to), ht = Math.max(1, YV(s.from) - top);
         o += '<rect class="vb" data-k="' + s.k + '" x="' + X(s.k + 1.5) + '" y="' + top + '" width="' + bw + '" height="' + ht + '" fill="#0B72C4"/>';
         var nx = n + 1 < slots.length ? X(slots[n + 1].k + 1.5) : (late ? X(961) : null);
         if (nx != null) o += '<line x1="' + (X(s.k + 1.5) + bw) + '" x2="' + nx + '" y1="' + top + '" y2="' + top + '" stroke="#9A9CAB" stroke-width="0.8"/>';
-        if (big.indexOf(s) >= 0) o += txt(X(s.k + 7.5), top - 4, "+" + mil(s.to - s.from), fs * 0.72, "#3A3D5C", ' text-anchor="middle"');
+        if (big.indexOf(s) >= 0) { var t = "+" + mil(s.to - s.from); labels.push({ t: t, x: X(s.k + 7.5), y: top - 4, wd: t.length * fs * 0.72 * 0.58 }); }
       });
+      // place from the right: a label that would run into its neighbour (or the day end block) moves left, over the empty space
+      for (var q = labels.length - 1; q >= 0; q--) {
+        var a1 = labels[q], b1 = labels[q + 1];
+        if (late) a1.x = Math.min(a1.x, X(961) - 3 - a1.wd / 2);
+        if (b1 && Math.abs(a1.y - b1.y) < fs * 0.85) a1.x = Math.min(a1.x, b1.x - b1.wd / 2 - 5 - a1.wd / 2);
+        o += txt(a1.x, a1.y, a1.t, fs * 0.72, "#3A3D5C", ' class="vl" text-anchor="middle"');
+      }
       if (late) {
         var cut = function (x, wd) { var cy = VT + (VB - VT) * 0.12; return '<line x1="' + (x - 2) + '" x2="' + (x + wd + 2) + '" y1="' + (cy + 3) + '" y2="' + (cy - 3) + '" stroke="#fff" stroke-width="4"/>'; };
         var lw = Math.max(5, X(x0 + 14) - X(x0)), a = X(961), t = X(981);
@@ -509,6 +517,15 @@
     }
     o += '<g class="xh" style="pointer-events:none"></g></svg>';
     el.innerHTML = o;
+    // measure the drawn volume labels: any that still touches the one to its right moves left until it is clear
+    var vls = [].slice.call(el.querySelectorAll(".vl"));
+    for (var i2 = vls.length - 2; i2 >= 0; i2--) {
+      for (var j2 = vls.length - 1; j2 > i2; j2--) {
+        var ba = vls[i2].getBBox(), bb = vls[j2].getBBox();
+        if (ba.width && ba.x < bb.x + bb.width + 4 && ba.x + ba.width + 4 > bb.x && ba.y < bb.y + bb.height + 2 && ba.y + ba.height + 2 > bb.y)
+          vls[i2].setAttribute("x", +vls[i2].getAttribute("x") - (ba.x + ba.width + 5 - bb.x));
+      }
+    }
 
     // ---- touch or hover: the price and volume as they stood at that time of the day ----
     var svg = el.firstChild, xh = svg.querySelector(".xh"), subEl = svg.querySelector(".sub"), timer = null;
@@ -538,29 +555,48 @@
     function clear() { clearTimeout(timer); el._sel = null; mark(); }
     el._clear = clear;
     // a finger that moves up or down is scrolling the page, so hand that movement to the report underneath
-    var down = null;
+    var down = null, touches = {}, pinch = false;
+    // once zoomed in, one finger is left to the browser so the reader can move around the enlarged page
+    function zoomed() { return !!window.visualViewport && visualViewport.scale > 1.05; }
+    el._zoom = function () { el.style.touchAction = svg.style.touchAction = zoomed() ? "pan-x pan-y pinch-zoom" : "pinch-zoom"; };
+    el._zoom();
+    function lift(e) { delete touches[e.pointerId]; if (!Object.keys(touches).length) pinch = false; }
     function scrollReport(dy) {
       var f = frames[VIEW]; if (!f) return;
       try { var a = f.el.contentDocument.querySelectorAll(".gm *"); for (var i = 0; i < a.length; i++) if (a[i].scrollHeight > a[i].clientHeight + 20 && /auto|scroll/.test(f.el.contentWindow.getComputedStyle(a[i]).overflowY)) { a[i].scrollTop += dy / (f.el.contentWindow.__gmK || 1); return; } } catch (err) {}
     }
-    svg.addEventListener("pointerdown", function (e) { clearTimeout(timer); down = { x: e.clientX, y: e.clientY, ly: e.clientY, mode: "" }; try { svg.setPointerCapture(e.pointerId); } catch (err) {} if (e.pointerType === "mouse") pick(e); });
+    // two fingers mean zoom: drop the marker and leave the gesture to the browser
+    function pinching() { pinch = true; down = null; clear(); }
+    svg.addEventListener("touchstart", function (e) { if (e.touches.length > 1) pinching(); }, { passive: true });
+    svg.addEventListener("gesturestart", pinching);
+    svg.addEventListener("pointerdown", function (e) {
+      if (e.pointerType !== "mouse") {
+        if (e.isPrimary) { touches = {}; pinch = false; }
+        touches[e.pointerId] = 1;
+        if (Object.keys(touches).length > 1) { pinching(); return; }
+      }
+      clearTimeout(timer); down = { x: e.clientX, y: e.clientY, ly: e.clientY, mode: "", t: Date.now() };
+      if (e.pointerType === "mouse") { try { svg.setPointerCapture(e.pointerId); } catch (err) {} pick(e); } });
     svg.addEventListener("pointermove", function (e) {
       if (e.pointerType === "mouse") { pick(e); return; }
-      if (!down) return;
+      if (!down || pinch || zoomed()) return;
       if (!down.mode) { var dx = Math.abs(e.clientX - down.x), dy = Math.abs(e.clientY - down.y); if (dx > 6 || dy > 6) down.mode = dy > dx ? "scroll" : "scrub"; }
-      if (down.mode === "scrub") pick(e);
+      // a short wait before the marker follows the finger, so the second finger of a pinch can arrive first
+      if (down.mode === "scrub") { if (Date.now() - down.t > 180) pick(e); }
       else if (down.mode === "scroll") { scrollReport(down.ly - e.clientY); down.ly = e.clientY; placeLive(); }
     });
     svg.addEventListener("pointerup", function (e) {
-      if (e.pointerType !== "mouse") { if (down && !down.mode) pick(e); timer = setTimeout(clear, 10000); }
+      var wasPinch = pinch; lift(e);
+      if (wasPinch) { down = null; return; }
+      if (e.pointerType !== "mouse") { if (down && down.mode !== "scroll") pick(e); timer = setTimeout(clear, 10000); }
       down = null;
     });
-    svg.addEventListener("pointercancel", function () { down = null; });
+    svg.addEventListener("pointercancel", function (e) { lift(e); down = null; });
     svg.addEventListener("pointerleave", function (e) { if (e.pointerType === "mouse") clear(); });
     mark();
   }
   window.addEventListener("resize", placeLive);
-  if (window.visualViewport) visualViewport.addEventListener("resize", placeLive);
+  if (window.visualViewport) visualViewport.addEventListener("resize", function () { placeLive(); var el = document.getElementById("ich"); if (el && el._zoom) el._zoom(); });
   setInterval(placeLive, 1000);
 
   // New version check: every 2 minutes see whether the CONTENT of any site file has changed.
