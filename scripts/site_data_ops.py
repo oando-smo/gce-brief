@@ -273,6 +273,17 @@ def to_date(label, snap):
     t = txt(label).strip()
     if t == "" or t.upper() == "TBD":
         return None
+    for fmt in ("%d %b %Y", "%d %B %Y"):  # a full date with its year, such as 30 Jan 2027
+        try:
+            return datetime.strptime(t, fmt).date()
+        except ValueError:
+            pass
+    for fmt in ("%b %Y", "%B %Y"):  # a month with its year, such as Feb 2027: the last day of that month
+        try:
+            d0 = datetime.strptime(t, fmt)
+            return end_of_month(d0.year, d0.month)
+        except ValueError:
+            pass
     parts = t.split(" ")
     snap_d = date.fromisoformat(snap)
 
