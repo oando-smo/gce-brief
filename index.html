@@ -494,14 +494,17 @@
         var gv = (run || total) * g / 2, gy = YV(gv);
         o += '<line x1="' + L + '" x2="' + (w - R) + '" y1="' + gy + '" y2="' + gy + '" stroke="#EEF0F6"/>' + txt(w - R + 6, gy + fs * 0.3, g ? mil(gv) : "0", fs * 0.75, "#6B6E80");
       }
-      var bw = Math.max(2, X(x0 + 12) - X(x0));
+      var bw = Math.max(2, X(x0 + 12) - X(x0)), lastV = Math.min(last.x, 960);
       var big = slots.slice().sort(function (a, b) { return (b.to - b.from) - (a.to - a.from); }).slice(0, w > 600 ? 3 : 0);
       var labels = [];
       slots.forEach(function (s, n) {
         var top = YV(s.to), ht = Math.max(1, YV(s.from) - top);
-        o += '<rect class="vb" data-k="' + s.k + '" x="' + X(s.k + 1.5) + '" y="' + top + '" width="' + bw + '" height="' + ht + '" fill="#0B72C4"/>';
+        // a bar never runs past the latest reading, so volume and price move along the time axis together
+        var bx = X(s.k + 1.5), br = Math.min(bx + bw, X(lastV));
+        if (br - bx < 2) bx = br - 2;
+        o += '<rect class="vb" data-k="' + s.k + '" x="' + bx + '" y="' + top + '" width="' + (br - bx) + '" height="' + ht + '" fill="#0B72C4"/>';
         var nx = n + 1 < slots.length ? X(slots[n + 1].k + 1.5) : (late ? X(961) : null);
-        if (nx != null) o += '<line x1="' + (X(s.k + 1.5) + bw) + '" x2="' + nx + '" y1="' + top + '" y2="' + top + '" stroke="#9A9CAB" stroke-width="0.8"/>';
+        if (nx != null) o += '<line x1="' + br + '" x2="' + nx + '" y1="' + top + '" y2="' + top + '" stroke="#9A9CAB" stroke-width="0.8"/>';
         if (big.indexOf(s) >= 0) { var t = "+" + mil(s.to - s.from); labels.push({ t: t, x: X(s.k + 7.5), y: top - 4, wd: t.length * fs * 0.72 * 0.58 }); }
       });
       // place from the right: a label that would run into its neighbour (or the day end block) moves left, over the empty space
