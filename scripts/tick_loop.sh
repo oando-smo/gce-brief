@@ -6,7 +6,8 @@
 #   OANDO trades (scripts/record_intraday.py), latest Brent and WTI (fetch_market.py --ticks)
 # Every 15 minutes: the official CBN exchange rate (fetch_market.py --fx)
 # Every hour: the full market refresh (share price history, peers, reserves, inflation)
-# Outside those hours it only waits.
+# Every hour, every day and at any time: the news and comments (scripts/site_data_news.py). The Excel job no longer builds them.
+# Outside the market hours it only builds the news.
 set -u
 git config user.name "Daily Situation bot"
 git config user.email "actions@users.noreply.github.com"
@@ -21,7 +22,7 @@ sync_main() {
 
 save() {  # $1 = commit message
   [ -z "$(git status --porcelain data)" ] && return 0
-  git add data/intraday data/market.json data/market
+  git add data/intraday data/market.json data/market data/site/news.txt data/site/news_ts.txt
   git commit -q -m "$1" || return 0
   for i in $(seq 1 12); do
     if git pull --rebase -q origin main && git push -q; then return 0; fi
@@ -32,8 +33,17 @@ save() {  # $1 = commit message
   git fetch -q origin main && git reset -q --hard origin/main
 }
 
+news() {  # rebuild the news once an hour; the time of the last build is kept in data/site/news_ts.txt
+  local last; last=$(cat data/site/news_ts.txt 2>/dev/null || echo 0)
+  if [ $(( $(date +%s) - last )) -ge 3540 ]; then
+    python3 -I scripts/site_data_news.py && date +%s > data/site/news_ts.txt
+  fi
+  return 0
+}
+
 while [ "$(date +%s)" -lt "$end" ]; do
   sync_main
+  news
   hhmm=$((10#$(date -u +%H%M)))
   dow=$(date -u +%u)
   if [ "$dow" -le 5 ] && [ "$hhmm" -ge 650 ] && [ "$hhmm" -lt 1800 ]; then
@@ -49,6 +59,7 @@ while [ "$(date +%s)" -lt "$end" ]; do
     sleep 180
   else
     n=0
+    save "News $(date -u +%H:%M) UTC"
     sleep 600
   fi
 done

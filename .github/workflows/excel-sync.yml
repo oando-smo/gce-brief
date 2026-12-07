@@ -53,13 +53,6 @@ jobs:
           if [ "$d" -le 5 ] && [ "$h" -ge 0845 ] && [ "$h" -le 1555 ]; then
             gh api -X POST repos/${{ github.repository }}/actions/workflows/intraday.yml/dispatches -f ref=main
           fi
-      - name: Build the news (every 15 minutes)
-        continue-on-error: true
-        run: |
-          last=$(cat data/site/news_ts.txt 2>/dev/null || echo 0)
-          if [ $(( $(date +%s) - last )) -ge 840 ]; then
-            python3 -I scripts/site_data_news.py && cp data/site/news.txt /tmp/news.txt && date +%s > /tmp/news_ts.txt
-          fi
       - name: Build the sheets and site data, then save
         run: |
           git config user.name "Daily Situation bot"
@@ -70,7 +63,6 @@ jobs:
             python3 -I scripts/excel_sync.py fps
             python3 -I scripts/site_data_prod.py
             python3 -I scripts/site_data_ops.py
-            if [ -f /tmp/news.txt ]; then cp /tmp/news.txt data/site/news.txt; cp /tmp/news_ts.txt data/site/news_ts.txt; fi
             git add -A data/excel data/site
             git diff --cached --quiet && exit 0
             date -u +'{"ts":"%Y-%m-%dT%H:%M:%SZ"}' > data/site/meta.json
