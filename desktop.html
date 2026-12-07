@@ -435,7 +435,8 @@
       if (p.v == null || p.anchor) return;
       var add = Math.max(0, p.v - run - late); if (!add) return;
       if (p.x >= 960) { late += add; return; }
-      var k = Math.floor(p.x / 15) * 15, s = bySlot[k];
+      // a reading holds the shares traded since the one before it, so a reading at 12:00 belongs to the 11:45 slot
+      var k = Math.max(Math.floor(pts[0].x / 15) * 15, Math.floor((p.x - 1) / 15) * 15), s = bySlot[k];
       if (!s) { s = bySlot[k] = { k: k, from: run, to: run }; slots.push(s); }
       run += add; s.to = run;
     });
@@ -471,7 +472,8 @@
       o += '<line x1="' + L + '" x2="' + (w - R) + '" y1="' + Y(pc) + '" y2="' + Y(pc) + '" stroke="#9A9CAB" stroke-dasharray="4 4"/>';
       o += txt(L + 4, Y(pc) - 5, 'Prev close ₦' + fmtN(pc), fs * 0.75, "#6B6E80");
     }
-    var line = pts.map(function (p) { return X(p.x).toFixed(1) + "," + Y(p.y).toFixed(1); }).join(" ");
+    // a price holds until the next trade changes it, so draw steps: a sloped line would show the move before it happened
+    var line = pts.map(function (p, n) { var s = X(p.x).toFixed(1), q = n ? X(p.x).toFixed(1) + "," + Y(pts[n - 1].y).toFixed(1) + " " : ""; return q + s + "," + Y(p.y).toFixed(1); }).join(" ");
     o += '<polygon points="' + X(pts[0].x).toFixed(1) + "," + Y(lo) + " " + line + " " + X(last.x).toFixed(1) + "," + Y(lo) + '" fill="' + col + '" fill-opacity=".10"/>';
     o += '<polyline points="' + line + '" fill="none" stroke="' + col + '" stroke-width="2.4" stroke-linejoin="round"/>';
     o += '<circle cx="' + X(last.x) + '" cy="' + Y(last.y) + '" r="5" fill="' + col + '" stroke="#fff" stroke-width="2"/>';
