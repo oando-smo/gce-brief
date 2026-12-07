@@ -193,8 +193,11 @@ def fp_feed(text, same):
     import email.utils, hashlib
     from xml.sax.saxutils import escape
     target = os.path.join(OUT, "_fp.xml")
-    if same and os.path.isfile(target):
-        return
+    try:
+        if ("<description>" + escape(text) + "</description></item>") in open(target, encoding="utf-8").read():
+            return
+    except OSError:
+        pass
     h = hashlib.sha1(text.encode("utf-8")).hexdigest()[:16]
     now = email.utils.formatdate(usegmt=True)
     xml = ('<?xml version="1.0" encoding="utf-8"?>\n<rss version="2.0"><channel><title>GCE fingerprints</title>'
