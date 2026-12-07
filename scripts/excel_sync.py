@@ -178,12 +178,31 @@ def fps():
     target = os.path.join(OUT, "_fp.json")
     text = json.dumps(out, ensure_ascii=False, sort_keys=True)
     try:
-        if open(target, encoding="utf-8").read() == text:
-            return
+        same = open(target, encoding="utf-8").read() == text
     except OSError:
-        pass
+        same = False
+    if not same:
+        with open(target, "w", encoding="utf-8") as f:
+            f.write(text)
+    fp_feed(text, same)
+
+
+def fp_feed(text, same):
+    """data/excel/_fp.xml: the same fingerprints as a one item RSS feed. Power Automate reads it with the standard
+    RSS connector ("List all RSS feed items"), since its HTTP action is premium. The item summary is the JSON text."""
+    import email.utils, hashlib
+    from xml.sax.saxutils import escape
+    target = os.path.join(OUT, "_fp.xml")
+    if same and os.path.isfile(target):
+        return
+    h = hashlib.sha1(text.encode("utf-8")).hexdigest()[:16]
+    now = email.utils.formatdate(usegmt=True)
+    xml = ('<?xml version="1.0" encoding="utf-8"?>\n<rss version="2.0"><channel><title>GCE fingerprints</title>'
+           '<link>https://oando-smo.github.io/gce-brief/</link><description>Sheets GitHub holds in full</description>'
+           '<item><title>fp ' + h + '</title><link>https://oando-smo.github.io/gce-brief/</link><guid isPermaLink="false">'
+           + h + '</guid><pubDate>' + now + '</pubDate><description>' + escape(text) + '</description></item></channel></rss>\n')
     with open(target, "w", encoding="utf-8") as f:
-        f.write(text)
+        f.write(xml)
 
 
 if __name__ == "__main__":
