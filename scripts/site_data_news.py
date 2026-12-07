@@ -123,7 +123,11 @@ def clean_words(h):
 
 
 STOP = set("provides updates update announces nigeria nigerian nigeria's million billion trillion company limited energy shares shareholders oando oando's report reports market markets latest global africa african states despite amidst through between against another official officials revenue revenues profit profits results dividend exchange prices record increase increases growth trading investors investor stocks higher rises posts declares earnings annual general meeting".split())
-PERIOD = [" 19", " 20", " h1 ", " h2 ", " q1 ", " q2 ", " q3 ", " q4 ", " fy ", " 9m ", " half ", "quarter", "0th ", "1th ", "2th ", "3th ", "4th ", "5th ", "6th ", "7th ", "8th ", "9th ", "1st ", "2nd ", "3rd ", " january", " february", " march", " april", " may ", " june", " july", " august", " september", " october", " november", " december"]
+# words that mark a recurring period (a quarter, a year, a month): a headline with one is a new report, not a repeat.
+# Ordinals such as "47th" are not periods: they name one meeting, so a repeat of one is checked like any other headline.
+PERIOD = [" 19", " 20", " h1 ", " h2 ", " q1 ", " q2 ", " q3 ", " q4 ", " fy ", " 9m ", " half ", "quarter", " january", " february", " march", " april", " may ", " june", " july", " august", " september", " october", " november", " december"]
+# a numbered meeting, such as "47th Annual General Meeting" or "47th AGM"
+MEET = re.compile(r"\b(\d{1,3})(?:st|nd|rd|th)\s+(?:annual general meeting|agm|extraordinary general meeting|egm)\b", re.I)
 MKT = ["share", "stock", "ngx", "nse", "equit", "investor", "listing", "rights issue", "capital", "market"]
 
 
@@ -200,15 +204,24 @@ def main():
         minso[r["key"]] = min(minso.get(r["key"], 9), r["so"])
     D = [r for r in allr if r["so"] == minso[r["key"]]]
     keep = []
+    # Google News sometimes gives an old article a fresh date. Its Oando items are dropped when they repeat older news:
+    # a numbered meeting already reported a week before, or a headline whose main words match two items 5 or more days older.
     for r in D:
         stale = False
-        if r["so"] == 3 and r["tag"] == "Oando" and not any(m in r["hc"] for m in PERIOD):
+        m = MEET.search(r["h"]) if r["so"] == 3 and r["tag"] == "Oando" else None
+        if m:
+            for o in D:
+                m2 = MEET.search(o["h"])
+                if m2 and m2.group(1) == m.group(1) and o["d"] <= r["d"] - timedelta(days=7):
+                    stale = True
+                    break
+        if not stale and r["so"] == 3 and r["tag"] == "Oando" and not any(m in r["hc"] for m in PERIOD):
             toks = [w for w in r["hc"].split() if len(w) >= 6 and w not in STOP]
             nt = len(toks)
             if nt:
                 echoes = 0
                 for o in D:
-                    if r["d"] - timedelta(days=400) <= o["d"] <= r["d"] - timedelta(days=21):
+                    if r["d"] - timedelta(days=400) <= o["d"] <= r["d"] - timedelta(days=5):
                         hits = sum(1 for w in toks if " " + w in o["hc"])
                         if hits >= 2 and hits / nt >= 0.6:
                             echoes += 1
