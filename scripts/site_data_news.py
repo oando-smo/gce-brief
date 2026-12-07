@@ -28,6 +28,20 @@ def get(url, tries=3):
     return None
 
 
+GN_OK = re.compile(r"^https://news\.google\.com/rss/articles/[A-Za-z0-9_-]{20,}(\?[A-Za-z0-9=&_%.-]*)?$")
+
+
+def good_link(u, h):
+    """Return a link that opens. A full Google News article link is kept whole (they run past 300 characters, and a
+    cut one gives Google's Error 400). Anything that is not a complete link falls back to a Google News search on the headline."""
+    u = (u or "").strip()
+    if u.startswith("https://news.google.com/"):
+        if GN_OK.match(u):
+            return u
+        return "https://news.google.com/search?" + urllib.parse.urlencode({"q": h, "hl": "en-NG", "gl": "NG", "ceid": "NG:en"})
+    return u if re.match(r"^https?://[^\s\u00a6\u00b6]+$", u) else ""
+
+
 def rss(q, hl, gl, ceid):
     url = "https://news.google.com/rss/search?" + urllib.parse.urlencode({"q": q, "hl": hl, "gl": gl, "ceid": ceid})
     body = get(url)
@@ -218,7 +232,7 @@ def main():
     def num(v):
         v = round(v, 2)
         return str(int(v)) if v == int(v) else repr(v)
-    lines = [F.join([r["tag"], d.isoformat(), r["p"].strftime("%Y-%m-%d %H:%M"), num(r["s"]), r["h"], r["b"] or "", r["u"][:300]]) for d, r in rows]
+    lines = [F.join([r["tag"], d.isoformat(), r["p"].strftime("%Y-%m-%d %H:%M"), num(r["s"]), r["h"], r["b"] or "", good_link(r["u"], r["h"])]) for d, r in rows]
     text = R.join(lines)
     if not lines:
         sys.exit("no news rows built; leaving the old file")
