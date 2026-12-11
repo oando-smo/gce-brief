@@ -18,13 +18,27 @@
 (function () {
   var q = new URLSearchParams(location.search), VIEW = q.get("view") === "mobile" ? "mobile" : "desktop";
   var PAGE = /^(ov|sp|pr|fx|oil|wl|fi|db|od)$/.test(q.get("page") || "") ? q.get("page") : "";
+  // The page takes the screen's shape within limits, then scales to fill it, so it never looks stretched or squeezed:
+  // desktop keeps its 1920 columns (the charts are built for that width) and its height flexes from 1080 down to the 21:9
+  // shape, so wide screens fill edge to edge (wider still get side margins, a phone gets a centred band);
+  // mobile keeps 720 columns and grows taller on tall phones (a computer gets a centred phone shaped column).
   var SIZE = VIEW === "mobile" ? [720, 1340] : [1920, 1080];
   var pg = document.getElementById("pg");
-  pg.style.width = SIZE[0] + "px"; pg.style.height = SIZE[1] + "px";
+  function shape() {
+    var a = innerWidth / Math.max(innerHeight, 1);
+    if (VIEW === "mobile") return [720, Math.max(1340, Math.round(720 / a))];
+    return [1920, Math.round(1920 / Math.max(16 / 9, Math.min(21 / 9, a)))];
+  }
+  var refit = 0;
   function fit() {
+    var s = shape(), moved = s[0] !== SIZE[0] || s[1] !== SIZE[1] || !pg.style.width;
+    SIZE = s;
+    pg.style.width = SIZE[0] + "px"; pg.style.height = SIZE[1] + "px";
     var k = Math.min(innerWidth / SIZE[0], innerHeight / SIZE[1]);
     pg.style.transform = "translate(-50%,-50%) scale(" + k + ")";
     window.__gmK = k;   // the page scale, so the report measures its charts in page pixels, not screen pixels
+    // a new page shape (window resized, phone turned): let the report's layout steps measure again
+    if (moved) { clearTimeout(refit); refit = setTimeout(function () { ["__glSdRun", "__glLvRun", "__gmTsRun", "__gmMfRun", "__gmLbRun"].forEach(function (f) { try { if (window[f]) window[f](); } catch (e) {} }); }, 150); }
   }
   fit(); addEventListener("resize", fit);
 
