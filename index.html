@@ -160,12 +160,15 @@
 
   // Device check. Foldables and dual screen phones (Samsung Galaxy Z Fold, Google Pixel Fold,
   // Microsoft Surface Duo) get the desktop view, as do tablets, iPads and anything with a short side over 600 px
-  var FOLD = /SM-F9\d\d|Galaxy Z Fold|Pixel Fold|Surface Duo/i;
+  var FOLD = /SM-F9\d\d|Galaxy Z Fold|Pixel Fold|Surface Duo|iPhone Duo/i;
   function phoneByUA() {
     var ua = navigator.userAgent || "";
     if (FOLD.test(ua) || /iPad|Tablet/i.test(ua)) return false;
     var shortSide = Math.min(screen.width, screen.height);
     if (shortSide > 600) return false;
+    // iPhone Duo (Apple's foldable) does not name itself in the user agent, so go by screen size: its outer screen is
+    // 466 points wide and its inner screen 626, while every other iPhone is 440 or narrower
+    if (/iPhone/i.test(ua) && shortSide >= 450) return false;
     if (/Android.+Mobile|iPhone|iPod|Windows Phone|Mobile Safari/i.test(ua)) return true;
     var touch = window.matchMedia && window.matchMedia("(pointer:coarse)").matches;
     return shortSide <= 600 && touch;
