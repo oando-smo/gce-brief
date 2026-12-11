@@ -639,6 +639,8 @@
       if (ch.indexOf(true) >= 0) reload(VIEW);
     });
   }
+  // installable as an app on phones (Add to home screen / Install); the worker caches nothing
+  if ("serviceWorker" in navigator) { try { navigator.serviceWorker.register("sw.js"); } catch (e) {} }
   verCheck(); setInterval(verCheck, 2 * 60 * 1000);
 
   // ---- live OANDO chart (TradingView free widget) ----
