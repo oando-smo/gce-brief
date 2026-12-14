@@ -179,6 +179,38 @@ def archive(kind):
     return out
 
 
+def oando_site(since):
+    """Press releases and media releases from Oando's own website (oandoplc.com, a Webflow site)."""
+    out = []
+    for path, kind in (("/media/press-releases", "press-release"), ("/media/mediareleases", "media-releases")):
+        url, n = "https://oandoplc.com" + path, 0
+        while url and n < 15:
+            n += 1
+            body = get(url, tries=2)
+            if not body:
+                break
+            s = body.decode("utf-8", "replace")
+            older = False
+            for m in re.finditer(r'href="(/' + kind + r'/[^"]+)".*?article-date"><div[^>]*>([^<]+)</div>.*?article-title[^>]*>([^<]+)<', s, re.S):
+                try:
+                    dt = datetime.strptime(m.group(2).strip(), "%B %d, %Y").replace(hour=12)
+                except ValueError:
+                    continue
+                if dt.date() < since:
+                    older = True
+                    continue
+                h = html.unescape(m.group(3)).strip()
+                if h:
+                    out.append({"tag": "Oando", "h": h, "b": "Oando PLC", "u": "https://oandoplc.com" + m.group(1), "p": dt, "so": 0})
+            nxt = re.search(r'href="(\?[0-9a-f]+_page=\d+)"[^>]*>\s*(?:<[^>]+>\s*)*Next', s) or None
+            pg = re.findall(r'href="\?([0-9a-f]+)_page=(\d+)"', s)
+            cur = int(re.search(r"_page=(\d+)", url).group(1)) if "_page=" in url else 1
+            later = sorted({int(b) for a, b in pg if int(b) > cur})
+            url = ("https://oandoplc.com" + path + "?" + pg[0][0] + "_page=" + str(later[0])) if later and not older else None
+    print("oandoplc.com items:", len(out), file=sys.stderr)
+    return out
+
+
 def main():
     # Google News live feed (Oando News)
     g = []
@@ -193,7 +225,7 @@ def main():
             continue
         seen.add(r["h"]); gd.append(r)
     since = TODAY - timedelta(days=430)
-    nb = wp("https://nairametrics.com", "Nairametrics", since) + wp("https://businessday.ng", "BusinessDay", since)
+    nb = oando_site(since) + wp("https://nairametrics.com", "Nairametrics", since) + wp("https://businessday.ng", "BusinessDay", since)
     allr = nb + gd
     for r in allr:
         r["d"] = r["p"].date()
@@ -229,7 +261,7 @@ def main():
                                 break
                 stale = echoes >= 2
         if not stale and r["d"] >= D0:
-            r["s"] = 1000 - rank_of(r["tag"], r["h"])
+            r["s"] = 1000 - rank_of(r["tag"], r["h"]) + (5 if r["so"] == 0 else 0)  # Oando's own releases always make the day's list
             keep.append(r)
     pool = keep + archive("FXA") + archive("BRA")
     groups = {}
