@@ -22,7 +22,7 @@ sync_main() {
 
 save() {  # $1 = commit message
   [ -z "$(git status --porcelain data)" ] && return 0
-  git add data/intraday data/market.json data/market data/site/news.txt data/site/news_ts.txt
+  git add data/intraday data/market.json data/market data/site/news.txt data/site/news_ts.txt data/site/news_links.json
   git commit -q -m "$1" || return 0
   for i in $(seq 1 12); do
     if git pull --rebase -q origin main && git push -q; then return 0; fi

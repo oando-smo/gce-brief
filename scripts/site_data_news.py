@@ -57,13 +57,15 @@ def rss(q, hl, gl, ceid):
             e = it.find(n)
             return e.text if e is not None and e.text else None
         ttl, pub, link, pd = g("title") or "", g("source"), g("link") or "", g("pubDate") or ""
+        se = it.find("source")
+        su = (se.get("url") or "") if se is not None else ""
         head = ttl[: len(ttl) - len(pub) - 3] if pub and ttl.endswith(" - " + pub) else ttl
         try:
             dt = datetime.strptime(pd[5:25], "%d %b %Y %H:%M:%S")
         except ValueError:
             continue
         if head.strip():
-            out.append({"h": head, "b": pub, "u": link, "p": dt})
+            out.append({"h": head, "b": pub, "u": link, "p": dt, "su": su})
     return out
 
 
@@ -169,7 +171,7 @@ def archive(kind):
                     + (2 if has(h, ["opec", "iran", "hormuz", "russia", "ukraine", "sanction", "tariff", "war", "saudi", "houthi", "israel", "gaza", "strike", "supply", "demand", "inventor", "stockpile", "recession", "china", "goldman", "forecast", "outlook", "trump", "fed "]) else 0) \
                     + (2 if r["b"] and has(r["b"], ["Reuters", "AP News", "Bloomberg", "CNBC", "WSJ", "Financial Times", "BBC", "Barron's", "The Guardian", "Al Jazeera", "OilPrice.com", "S&P Global", "The Economist", "Axios"]) else 0) \
                     - (4 if has(h, ["current price of oil", "average price of gas", "gas price", "gasoline price", "track the average", "price today", "stock market today", "etf", "palm oil"]) else 0)
-            rows.append({"tag": kind, "h": h, "b": r["b"], "u": r["u"], "p": r["p"], "d": r["p"].date(), "s": sc})
+            rows.append({"tag": kind, "h": h, "b": r["b"], "u": r["u"], "p": r["p"], "d": r["p"].date(), "s": sc, "su": r.get("su", "")})
     rows.sort(key=lambda x: x["p"], reverse=True)
     out = []
     for r in rows:
@@ -209,6 +211,87 @@ def oando_site(since):
             url = ("https://oandoplc.com" + path + "?" + pg[0][0] + "_page=" + str(later[0])) if later and not older else None
     print("oandoplc.com items:", len(out), file=sys.stderr)
     return out
+
+
+# Google News links send every click through Google, which shows its "We're sorry, automated queries" page to busy
+# office networks. Each Google item is looked up once on its publisher's own site (the public WordPress search most
+# Nigerian news sites offer) and linked there directly. Results are kept in data/site/news_links.json so a story is
+# looked up only once. A story that cannot be matched opens a DuckDuckGo search on the publisher's site instead.
+LINKS = os.path.join("data", "site", "news_links.json")
+
+
+def words(h):
+    return [w for w in re.sub(r"[^a-z0-9₦$% ]+", " ", html.unescape(h).lower().replace("’", "'")).split() if len(w) > 2]
+
+
+def same_story(a, b):
+    wa, wb = set(words(a)), set(words(b))
+    return bool(wa) and len(wa & wb) / max(1, len(wa)) >= 0.7
+
+
+def wp_find(site, h, cache):
+    dom = urllib.parse.urlparse(site).netloc
+    bad = cache.setdefault("_nowp", {})
+    if not dom or bad.get(dom, 0) > time.time() - 7 * 86400:
+        return ""
+    q = " ".join(words(h)[:7])
+    url = "%s://%s/wp-json/wp/v2/posts?%s" % (urllib.parse.urlparse(site).scheme or "https", dom, urllib.parse.urlencode({"search": q, "per_page": "10", "_fields": "link,title"}))
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=12) as r:
+            rows = json.loads(r.read())
+    except Exception:
+        bad[dom] = time.time()
+        return ""
+    if not isinstance(rows, list):
+        bad[dom] = time.time()
+        return ""
+    for r in rows:
+        try:
+            if same_story(h, r["title"]["rendered"]) and str(r["link"]).startswith("http"):
+                return r["link"]
+        except Exception:
+            continue
+    return ""
+
+
+def ddg(h, site):
+    dom = urllib.parse.urlparse(site or "").netloc
+    q = h + (" site:" + dom if dom else "")
+    return "https://duckduckgo.com/?" + urllib.parse.urlencode({"q": "\\" + q})
+
+
+def direct_links(rows, budget=80):
+    try:
+        cache = json.load(open(LINKS, encoding="utf-8"))
+    except Exception:
+        cache = {}
+    found = tried = 0
+    for d, r in sorted(rows, key=lambda x: x[0], reverse=True):   # newest first, so new stories are looked up first
+        u = r.get("u") or ""
+        if not u.startswith("https://news.google.com/"):
+            continue
+        if u in cache:
+            r["direct"] = cache[u]
+            continue
+        if tried >= budget:
+            continue
+        tried += 1
+        hit = wp_find(r.get("su") or "", r["h"], cache) if r.get("su") else ""
+        cache[u] = hit
+        r["direct"] = hit
+        found += bool(hit)
+    live = {r.get("u") for _, r in rows}
+    cache = {k: v for k, v in cache.items() if k == "_nowp" or k in live}
+    with open(LINKS, "w", encoding="utf-8") as f:
+        json.dump(cache, f, ensure_ascii=False, separators=(",", ":"))
+    print("news links: looked up %d, matched %d, cached %d" % (tried, found, len(cache) - 1), file=sys.stderr)
+
+
+def link_for(r):
+    u = r.get("u") or ""
+    if u.startswith("https://news.google.com/"):
+        return r.get("direct") or ddg(r["h"], r.get("su"))
+    return good_link(u, r["h"])
 
 
 def main():
@@ -274,10 +357,12 @@ def main():
             rows.append((d, r))
     rows.sort(key=lambda x: x[0])
 
+    direct_links(rows)
+
     def num(v):
         v = round(v, 2)
         return str(int(v)) if v == int(v) else repr(v)
-    lines = [F.join([r["tag"], d.isoformat(), r["p"].strftime("%Y-%m-%d %H:%M"), num(r["s"]), r["h"], r["b"] or "", good_link(r["u"], r["h"])]) for d, r in rows]
+    lines = [F.join([r["tag"], d.isoformat(), r["p"].strftime("%Y-%m-%d %H:%M"), num(r["s"]), r["h"], r["b"] or "", link_for(r)]) for d, r in rows]
     text = R.join(lines)
     if not lines:
         sys.exit("no news rows built; leaving the old file")
