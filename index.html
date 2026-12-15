@@ -211,12 +211,11 @@
     try { localStorage.setItem("gce-keep", v); } catch (e) {}
   }
 
-  // The report now runs from files on this site (app.html). Add ?src=powerbi to the address to open the old Power BI report instead.
+  // The report runs from files on this site (app.html). The old Power BI fallback (?src=powerbi) was removed on 15 Dec 2026;
+  // SRC stays fixed at "native" because older code paths still read it.
   var SRC = "native";
-  try { if (new URLSearchParams(location.search).get("src") === "powerbi") SRC = "powerbi"; } catch (e) {}
   function urlFor(view, tab) {
-    if (SRC === "native") return "app.html?view=" + view + "&page=" + tab;
-    return BASE + "&pageName=" + PAGES[view] + "&$filter=" + encodeURIComponent("Nav/Page eq '" + tab + "'");
+    return "app.html?view=" + view + "&page=" + tab;
   }
 
   // ---- bar ----
