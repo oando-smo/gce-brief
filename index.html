@@ -455,7 +455,9 @@
     var PB = T + all - VH - head, VT = PB + head, VB = h - B;   // price bottom, volume top and bottom
     var X = function (m) { return L + (m - x0) / (x1 - x0) * (w - L - R); };
     var Y = function (v) { return T + (hi - v) / (hi - lo) * (PB - T); };
-    var vmax = (run || total) * (late ? 1.3 : 1.12);
+    // day end volume small enough to sit on the same scale: draw it at its true height, with no break marks
+    var fits = late > 0 && run > 0 && total <= run * 1.25;
+    var vmax = fits ? total * 1.1 : (run || total) * (late ? 1.3 : 1.12);
     var YV = function (v) { return VB - v / vmax * (VB - VT); };
     function txt(x, y, s, size, fill, extra) { return '<text x="' + x + '" y="' + y + '" font-size="' + size + '" fill="' + fill + '"' + (extra || "") + '>' + s + '</text>'; }
     var sub = 'Updated ' + last.t + ' · ' + (/StockBubbles/.test(d.source || "") ? "NGX trades" : d.source && d.source !== "NGN Market" ? d.source : "NGN Market") +
@@ -519,8 +521,14 @@
       if (late) {
         var cut = function (x, wd) { var cy = VT + (VB - VT) * 0.12; return '<line x1="' + (x - 2) + '" x2="' + (x + wd + 2) + '" y1="' + (cy + 3) + '" y2="' + (cy - 3) + '" stroke="#fff" stroke-width="4"/>'; };
         var lw = Math.max(5, X(x0 + 14) - X(x0)), a = X(961), t = X(981);
-        o += '<rect x="' + a + '" y="' + VT + '" width="' + lw + '" height="' + (YV(run) - VT) + '" fill="url(#vstripe)"/>' + cut(a, lw);
-        o += '<rect x="' + t + '" y="' + VT + '" width="' + lw + '" height="' + (VB - VT) + '" fill="#2E3092"/>' + cut(t, lw);
+        if (fits) {
+          var tt = YV(total);
+          o += '<rect x="' + a + '" y="' + tt + '" width="' + lw + '" height="' + Math.max(2, YV(run) - tt) + '" fill="url(#vstripe)"/>';
+          o += '<rect x="' + t + '" y="' + tt + '" width="' + lw + '" height="' + (VB - tt) + '" fill="#2E3092"/>';
+        } else {
+          o += '<rect x="' + a + '" y="' + VT + '" width="' + lw + '" height="' + (YV(run) - VT) + '" fill="url(#vstripe)"/>' + cut(a, lw);
+          o += '<rect x="' + t + '" y="' + VT + '" width="' + lw + '" height="' + (VB - VT) + '" fill="#2E3092"/>' + cut(t, lw);
+        }
       }
     }
     o += '<g class="xh" style="pointer-events:none"></g></svg>';
