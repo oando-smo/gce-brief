@@ -129,6 +129,17 @@ STOP = set("provides updates update announces nigeria nigerian nigeria's million
 # Ordinals such as "47th" are not periods: they name one meeting, so a repeat of one is checked like any other headline.
 PERIOD = [" 19", " 20", " h1 ", " h2 ", " q1 ", " q2 ", " q3 ", " q4 ", " fy ", " 9m ", " half ", "quarter", " january", " february", " march", " april", " may ", " june", " july", " august", " september", " october", " november", " december"]
 # a numbered meeting, such as "47th Annual General Meeting" or "47th AGM"
+# Headlines Google News has given a fresh date although the article is years old. One per line in
+# data/site/news_block.txt; matched on the first 70 letters, ignoring case and curly quotes.
+def norm_key(h):
+    return re.sub(r"\s+", " ", h.replace("\u2019", "'").replace("\u2018", "'").strip().lower())[:70]
+
+
+BLOCK_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "site", "news_block.txt")
+try:
+    BLOCK = {norm_key(l) for l in open(BLOCK_FILE, encoding="utf-8") if l.strip() and not l.startswith("#")}
+except OSError:
+    BLOCK = set()
 MEET = re.compile(r"\b(\d{1,3})(?:st|nd|rd|th)\s+(?:annual general meeting|agm|extraordinary general meeting|egm)\b", re.I)
 MKT = ["share", "stock", "ngx", "nse", "equit", "investor", "listing", "rights issue", "capital", "market"]
 
@@ -299,7 +310,7 @@ def main():
     g = []
     for q, tag, loc in (("Oando", "Oando", ("en-NG", "NG", "NG:en")), ("Oando PLC", "Oando", ("en-NG", "NG", "NG:en")), ("Oando shares", "Oando", ("en-NG", "NG", "NG:en")), ("Brent crude oil price", "Crude", ("en-NG", "NG", "NG:en")), ("naira exchange rate CBN", "FX", ("en-NG", "NG", "NG:en"))):
         for r in rss(q, *loc):
-            if not old_head(r["h"]):
+            if not old_head(r["h"]) and norm_key(r["h"]) not in BLOCK:
                 g.append(dict(r, tag=tag, so=3))
     g.sort(key=lambda x: x["p"], reverse=True)
     seen, gd = set(), []
