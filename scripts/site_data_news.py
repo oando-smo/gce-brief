@@ -137,9 +137,26 @@ def norm_key(h):
 
 BLOCK_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "site", "news_block.txt")
 try:
-    BLOCK = {norm_key(l) for l in open(BLOCK_FILE, encoding="utf-8") if l.strip() and not l.startswith("#")}
+    _bl = [l.strip() for l in open(BLOCK_FILE, encoding="utf-8") if l.strip() and not l.startswith("#")]
 except OSError:
-    BLOCK = set()
+    _bl = []
+BLOCK = {norm_key(l) for l in _bl if not l.lower().startswith("source:")}
+# Publishers that Google News has shown old articles from. Their Google items are kept only when the headline itself
+# shows it is current: this year or last year, a half or quarter, or an amount also named by another recent story.
+WATCH = {l.split(":", 1)[1].strip().lower() for l in _bl if l.lower().startswith("source:")}
+
+
+def current_head(h, others):
+    hl = " " + h.lower() + " "
+    if re.search(r"\b(%d|%d)\b" % (THIS_YEAR, THIS_YEAR - 1), hl) or any(m in hl for m in PERIOD[2:10]):
+        return True
+    amts = re.findall(r"(?:n|₦|\$)\s?(\d[\d,.]*\s?(?:bn|billion|trn|trillion|m|million)?)", hl)
+    amts = [a.replace(" ", "").replace(",", "") for a in amts if len(a.replace(",", "")) >= 3]
+    if any(a in o for a in amts for o in others):
+        return True
+    # a number in the headline (a meeting's 47th, a 203.8, a 1.65bn) that another recent story also gives
+    nums = [n.replace(",", "") for n in re.findall(r"\d[\d,.]*\d(?:st|nd|rd|th)?|\d{2,}(?:st|nd|rd|th)", hl)]
+    return any(n in o for n in nums for o in others)
 MEET = re.compile(r"\b(\d{1,3})(?:st|nd|rd|th)\s+(?:annual general meeting|agm|extraordinary general meeting|egm)\b", re.I)
 MKT = ["share", "stock", "ngx", "nse", "equit", "investor", "listing", "rights issue", "capital", "market"]
 
@@ -246,7 +263,7 @@ def wp_find(site, h, cache):
     if not dom or bad.get(dom, 0) > time.time() - 7 * 86400:
         return ""
     q = " ".join(words(h)[:7])
-    url = "%s://%s/wp-json/wp/v2/posts?%s" % (urllib.parse.urlparse(site).scheme or "https", dom, urllib.parse.urlencode({"search": q, "per_page": "10", "_fields": "link,title"}))
+    url = "%s://%s/wp-json/wp/v2/posts?%s" % (urllib.parse.urlparse(site).scheme or "https", dom, urllib.parse.urlencode({"search": q, "per_page": "10", "_fields": "link,title,date"}))
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=12) as r:
             rows = json.loads(r.read())
@@ -259,6 +276,7 @@ def wp_find(site, h, cache):
     for r in rows:
         try:
             if same_story(h, r["title"]["rendered"]) and str(r["link"]).startswith("http"):
+                cache.setdefault("_wpdate", {})[r["link"]] = str(r.get("date") or "")[:10]
                 return r["link"]
         except Exception:
             continue
@@ -292,10 +310,22 @@ def direct_links(rows, budget=80):
         r["direct"] = hit
         found += bool(hit)
     live = {r.get("u") for _, r in rows}
-    cache = {k: v for k, v in cache.items() if k == "_nowp" or k in live}
+    # a story the publisher's own site dates more than 30 days before Google's date is an old article given a new date
+    wpd = cache.get("_wpdate", {})
+    old = 0
+    for d, r in rows:
+        pd = wpd.get(r.get("direct") or "", "")
+        if re.match(r"\d{4}-\d{2}-\d{2}$", pd) and date.fromisoformat(pd) < d - timedelta(days=30):
+            r["old"] = 1
+            old += 1
+            print("old article given a new date:", r["h"][:80], pd, file=sys.stderr)
+    rows[:] = [x for x in rows if not x[1].get("old")]
+    keepd = {r.get("direct") for _, r in rows}
+    cache["_wpdate"] = {k: v for k, v in wpd.items() if k in keepd}
+    cache = {k: v for k, v in cache.items() if k in ("_nowp", "_wpdate") or k in live}
     with open(LINKS, "w", encoding="utf-8") as f:
         json.dump(cache, f, ensure_ascii=False, separators=(",", ":"))
-    print("news links: looked up %d, matched %d, cached %d" % (tried, found, len(cache) - 1), file=sys.stderr)
+    print("news links: looked up %d, matched %d, cached %d, old %d" % (tried, found, len(cache) - 2, old), file=sys.stderr)
 
 
 def link_for(r):
@@ -354,6 +384,12 @@ def main():
                             if echoes >= 2:
                                 break
                 stale = echoes >= 2
+        if not stale and r["so"] == 3 and r["tag"] == "Oando" and (r.get("b") or "").strip().lower() in WATCH:
+            others = [o["h"].lower().replace(" ", "").replace(",", "") for o in D
+                      if o is not r and (o.get("b") or "").strip().lower() not in WATCH and r["d"] - timedelta(days=60) <= o["d"] <= r["d"]]
+            stale = not current_head(r["h"], others)
+            if stale:
+                print("watched publisher, headline not shown to be current:", r["b"], "|", r["h"][:80], file=sys.stderr)
         if not stale and r["d"] >= D0:
             r["s"] = 1000 - rank_of(r["tag"], r["h"]) + (5 if r["so"] == 0 else 0)  # Oando's own releases always make the day's list
             keep.append(r)
