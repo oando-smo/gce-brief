@@ -386,14 +386,24 @@ def as_date(v):
     return False, ""
 
 
+def date_or_text(v):
+    ok, d = as_date(v)
+    if ok:
+        return d
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return None
+    return txt(v)
+
+
 def detail_rows():
     rows = []
     for r in load("value-details"):
-        ok, planned = as_date(r["Planned Date"])
-        if not ok:  # Power Query removes rows whose Planned Date is not a date
+        # A milestone whose Planned or Revised Date holds text (such as "Completed" or "May 2027")
+        # is kept and the text is shown as typed. Only a stray number is still dropped.
+        r["_p"] = date_or_text(r["Planned Date"])
+        if r["_p"] is None:
             continue
-        r["_p"] = planned
-        r["_r"] = as_date(r["Revised Date"])[1]  # an unreadable Revised Date becomes empty
+        r["_r"] = date_or_text(r["Revised Date"]) or ""
         r["_d"] = iso(r["Date"]) or "1900-01-01"
         rows.append(r)
     latest = {}
