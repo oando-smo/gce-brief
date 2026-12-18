@@ -95,17 +95,30 @@ day = {"symbol": SYMBOL, "date": now.strftime("%Y-%m-%d"), "source": snap["sourc
 if os.path.exists(path):
     with open(path, encoding="utf-8") as f:
         day = json.load(f)
-if day.get("source") != snap["source"] and day.get("source") == "NGN Market":
-    day = {"symbol": SYMBOL, "date": now.strftime("%Y-%m-%d"), "source": snap["source"], "points": []}  # replace the slower, older feed
 t = upd.strftime("%H:%M")
 pts = day["points"]
-if pts and pts[-1]["t"] == t and pts[-1]["p"] == snap["price"]:
+dropped = 0
+if snap["source"] != "NGN Market":
+    # Back on the main feed: drop only the fallback points stamped at or after this trade (NGN Market lags and
+    # stamps its own update time). Never clear the day: on 18 Dec 2026 a one-off fallback wiped 112 points.
+    n0 = len(pts)
+    pts[:] = [q for q in pts if not (q.get("s") == "n" and q["t"] >= t)]
+    dropped = n0 - len(pts)
+    if dropped:
+        print("Dropped", dropped, "NGN Market fallback point(s)")
+if pts and t < pts[-1]["t"]:
+    print("Trade time", t, "is earlier than the last point", pts[-1]["t"], "; points kept as they are")
+    sys.exit(0)
+if not dropped and pts and pts[-1]["t"] == t and pts[-1]["p"] == snap["price"]:
     print("No new trade since", t)
     sys.exit(0)
+pt = {"t": t, "p": snap["price"], "v": snap["volume"]}
+if snap["source"] == "NGN Market":
+    pt["s"] = "n"  # fallback point, replaced if the main feed comes back with a trade at or before this time
 if pts and pts[-1]["t"] == t:
-    pts[-1] = {"t": t, "p": snap["price"], "v": snap["volume"]}  # a later trade in the same minute
+    pts[-1] = pt  # a later trade in the same minute
 else:
-    pts.append({"t": t, "p": snap["price"], "v": snap["volume"]})
+    pts.append(pt)
 day.update({"source": snap["source"], "prev_close": snap["prev_close"], "high": snap["high"], "low": snap["low"],
             "change_pct": snap["change_pct"], "updated": upd.isoformat(timespec="minutes")})
 os.makedirs(os.path.dirname(path), exist_ok=True)
