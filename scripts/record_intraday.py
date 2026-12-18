@@ -97,6 +97,7 @@ if os.path.exists(path):
         day = json.load(f)
 t = upd.strftime("%H:%M")
 pts = day["points"]
+old_pts = list(pts)
 dropped = 0
 if snap["source"] != "NGN Market":
     # Back on the main feed: drop only the fallback points stamped at or after this trade (NGN Market lags and
@@ -121,6 +122,10 @@ else:
     pts.append(pt)
 day.update({"source": snap["source"], "prev_close": snap["prev_close"], "high": snap["high"], "low": snap["low"],
             "change_pct": snap["change_pct"], "updated": upd.isoformat(timespec="minutes")})
+before = [q for q in old_pts if q.get("s") != "n"]
+after = [q for q in pts if q.get("s") != "n"]
+if len(after) < len(before):
+    sys.exit("Refusing to save: %d main feed points would become %d" % (len(before), len(after)))
 os.makedirs(os.path.dirname(path), exist_ok=True)
 with open(path, "w", encoding="utf-8") as f:
     json.dump(day, f, separators=(",", ":"))

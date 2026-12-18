@@ -21,6 +21,7 @@ sync_main() {
 }
 
 save() {  # $1 = commit message
+  python3 -I scripts/intraday_guard.py || true   # never commit an intraday day with fewer trades than before
   [ -z "$(git status --porcelain data)" ] && return 0
   git add data/intraday data/market.json data/market data/site/news.txt data/site/news_ts.txt data/site/news_links.json
   git commit -q -m "$1" || return 0
