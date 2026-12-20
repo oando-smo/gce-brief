@@ -335,6 +335,34 @@ def link_for(r):
     return good_link(u, r["h"])
 
 
+def keep_on_outage(lines):
+    """A refresh where a news source did not answer (Google News refusing the runner for a while, a site down) must not
+    empty the site's news. For each kind of news (Oando, FX, Crude and the two archives), if this run found less than
+    half of the rows the last good file had, the last file's rows of that kind are kept, with any new rows added."""
+    try:
+        old = [l for l in open(OUT, encoding="utf-8").read().split(R) if l.strip()]
+    except OSError:
+        return lines
+    def by_tag(ls):
+        g = {}
+        for l in ls:
+            g.setdefault(l.split(F, 1)[0], []).append(l)
+        return g
+    og, ng = by_tag(old), by_tag(lines)
+    out = []
+    for tag in sorted(set(og) | set(ng)):
+        o, n = og.get(tag, []), ng.get(tag, [])
+        if len(o) >= 10 and len(n) < 0.5 * len(o):
+            heads = {l.split(F)[4] for l in n}
+            merged = n + [l for l in o if l.split(F)[4] not in heads]
+            print("news outage for %s: this run found %d rows, last file had %d; kept the last rows" % (tag, len(n), len(o)), file=sys.stderr)
+            out += merged
+        else:
+            out += n
+    out.sort(key=lambda l: (l.split(F)[1], l.split(F)[2]))
+    return out
+
+
 def main():
     # Google News live feed (Oando News)
     g = []
@@ -410,6 +438,7 @@ def main():
         v = round(v, 2)
         return str(int(v)) if v == int(v) else repr(v)
     lines = [F.join([r["tag"], d.isoformat(), r["p"].strftime("%Y-%m-%d %H:%M"), num(r["s"]), r["h"], r["b"] or "", link_for(r)]) for d, r in rows]
+    lines = keep_on_outage(lines)
     text = R.join(lines)
     if not lines:
         sys.exit("no news rows built; leaving the old file")
