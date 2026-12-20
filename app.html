@@ -65,8 +65,22 @@
       s.setAttribute("width", cw.toFixed(1)); s.setAttribute("viewBox", "0 0 " + cw.toFixed(1) + " " + h);
     }
   }
+  // The Finance "Inflows by Target Date" chart is drawn 1052 wide by 202 high and scaled to fit its card. On a wide
+  // page the card is wider than that shape, which left empty bands at the sides. The chart is drawn again with its width
+  // set to the card's own shape (window.__gfVW), so it fills the card at the same text and bar height.
+  var gfBusy = 0;
+  function fitInflows() {
+    if (VIEW !== "desktop" || gfBusy) return;
+    var c = pg.querySelector("svg.gfch"), p = c && c.parentElement;
+    if (!p || !p.clientHeight) return;
+    var cur = +(c.getAttribute("viewBox") || "").split(" ")[2] || 1052;
+    var want = Math.max(1052, Math.min(2600, Math.round(202 * p.clientWidth / p.clientHeight)));
+    if (Math.abs(want - cur) / cur < 0.02) return;
+    window.__gfVW = want; gfBusy = 1;
+    setTimeout(function () { try { if (D) draw(D, false); } catch (e) {} gfBusy = 0; }, 0);
+  }
   // the report redraws itself on every tap (page, toggle, date), so widen the lines whenever new content goes in
-  new MutationObserver(fixSpk).observe(pg, { childList: true, subtree: true });
+  new MutationObserver(function () { fixSpk(); fitInflows(); }).observe(pg, { childList: true, subtree: true });
 
   function txt(u) { return fetch(u + (u.indexOf("?") < 0 ? "?" : "&") + "t=" + Date.now(), { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error(u + " " + r.status); return r.text(); }); }
   var E = "engine/src/";
