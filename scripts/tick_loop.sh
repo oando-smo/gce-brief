@@ -34,10 +34,14 @@ save() {  # $1 = commit message
   git fetch -q origin main && git reset -q --hard origin/main
 }
 
+handover=0
 news() {  # rebuild the news once an hour; the time of the last build is kept in data/site/news_ts.txt
-  local last; last=$(cat data/site/news_ts.txt 2>/dev/null || echo 0)
+  local last rc; last=$(cat data/site/news_ts.txt 2>/dev/null || echo 0)
   if [ $(( $(date +%s) - last )) -ge 3540 ]; then
-    python3 -I scripts/site_data_news.py && date +%s > data/site/news_ts.txt
+    python3 -I scripts/site_data_news.py; rc=$?
+    [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ] && date +%s > data/site/news_ts.txt
+    # 3: Google News is not answering this machine. Save, then hand over to a fresh copy on another machine
+    [ "$rc" -eq 3 ] && handover=1
   fi
   return 0
 }
@@ -45,6 +49,7 @@ news() {  # rebuild the news once an hour; the time of the last build is kept in
 while [ "$(date +%s)" -lt "$end" ]; do
   sync_main
   news
+  if [ "$handover" -eq 1 ]; then save "News $(date -u +%H:%M) UTC"; break; fi
   hhmm=$((10#$(date -u +%H%M)))
   dow=$(date -u +%u)
   if [ "$dow" -le 5 ] && [ "$hhmm" -ge 650 ] && [ "$hhmm" -lt 1800 ]; then

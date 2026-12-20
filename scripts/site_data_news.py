@@ -42,11 +42,16 @@ def good_link(u, h):
     return u if re.match(r"^https?://[^\s\u00a6\u00b6]+$", u) else ""
 
 
+GOOGLE = [0, 0]   # Google News searches tried, and how many got no answer
+
+
 def rss(q, hl, gl, ceid):
     url = "https://news.google.com/rss/search?" + urllib.parse.urlencode({"q": q, "hl": hl, "gl": gl, "ceid": ceid})
-    body = get(url)
+    body = get(url, tries=2)
+    GOOGLE[0] += 1
     out = []
     if not body:
+        GOOGLE[1] += 1
         return out
     try:
         root = ET.fromstring(body)
@@ -446,6 +451,11 @@ def main():
     with open(OUT, "w", encoding="utf-8", newline="") as f:
         f.write(text)
     print("wrote", OUT, len(text), "chars,", len(lines), "rows")
+    # Google News sometimes stops answering one GitHub machine for hours. Exit code 3 tells the live data loop to hand
+    # over to a fresh copy of itself, which runs on another machine.
+    if GOOGLE[0] >= 5 and GOOGLE[1] >= 0.8 * GOOGLE[0]:
+        print("Google News did not answer %d of %d searches" % (GOOGLE[1], GOOGLE[0]), file=sys.stderr)
+        sys.exit(3)
 
 
 main()
