@@ -18,10 +18,11 @@
 (function () {
   var q = new URLSearchParams(location.search), VIEW = q.get("view") === "mobile" ? "mobile" : "desktop";
   var PAGE = /^(ov|sp|pr|fx|oil|wl|fi|db|od)$/.test(q.get("page") || "") ? q.get("page") : "";
-  // The page takes the screen's shape within limits, then scales to fill it, so it never looks stretched or squeezed:
-  // desktop stays 1920 x 1080: the charts size themselves from their cards, so a shorter page squashes them and the
-  // labels run into the bars (Ofon saw this on Share Price, 11 Dec 2026). It scales to fit and sits centred instead;
-  // mobile keeps 720 columns and grows taller on tall phones (a computer gets a centred phone shaped column).
+  // The page takes the screen's shape within limits, then scales to fill it, so it never looks stretched or squeezed.
+  // Desktop keeps its 1080 height (a shorter page squashes the charts that size themselves from their cards; Ofon saw
+  // this on Share Price, 11 Dec 2026) and widens to the screen's shape, from 1920 up to 3400 (20 Dec 2026), so wide
+  // screens are filled edge to edge; a window narrower than 16:9 keeps 1920 x 1080 with bands above and below.
+  // Mobile keeps 720 columns and grows taller on tall phones (a computer gets a centred phone shaped column).
   var SIZE = VIEW === "mobile" ? [720, 1340] : [1920, 1080];
   var pg = document.getElementById("pg");
   function shape() {
