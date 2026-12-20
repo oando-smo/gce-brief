@@ -27,7 +27,9 @@
   function shape() {
     var a = innerWidth / Math.max(innerHeight, 1);
     if (VIEW === "mobile") return [720, Math.max(1340, Math.round(720 / a))];
-    return [1920, 1080];
+    // desktop keeps its 1080 height and widens to the screen's shape (wide monitors and browser windows), so the
+    // cards spread across the full width at the same scale instead of leaving grey bands at the sides
+    return [Math.max(1920, Math.min(3400, Math.round(1080 * a))), 1080];
   }
   var refit = 0;
   function fit() {
@@ -38,9 +40,33 @@
     pg.style.transform = "translate(-50%,-50%) scale(" + k + ")";
     window.__gmK = k;   // the page scale, so the report measures its charts in page pixels, not screen pixels
     // a new page shape (window resized, phone turned): let the report's layout steps measure again
-    if (moved) { clearTimeout(refit); refit = setTimeout(function () { ["__glSdRun", "__glLvRun", "__gmTsRun", "__gmMfRun", "__gmLbRun"].forEach(function (f) { try { if (window[f]) window[f](); } catch (e) {} }); }, 150); }
+    if (moved) { clearTimeout(refit); refit = setTimeout(function () { if (D && VIEW === "desktop" && engine) { try { draw(D, false); } catch (e) {} } ["__glSdRun", "__glLvRun", "__gmTsRun", "__gmMfRun", "__gmLbRun"].forEach(function (f) { try { if (window[f]) window[f](); } catch (e) {} }); }, 150); }
   }
   fit(); addEventListener("resize", fit);
+
+  // Small trend lines (the sparklines on the cards) are drawn at a fixed width for a 1920 wide page. When the desktop
+  // page is wider, each one is widened to its card: the points move sideways, while line thickness, dots and height stay
+  // as drawn, so nothing looks stretched.
+  function fixSpk() {
+    if (VIEW !== "desktop") return;
+    var all = pg.querySelectorAll("svg");
+    for (var i = 0; i < all.length; i++) {
+      var s = all[i]; if (s.__fx) continue; s.__fx = 1;
+      var w = +s.getAttribute("width"), vb = (s.getAttribute("viewBox") || "").split(/[\s,]+/), p = s.parentElement;
+      if (!w || +vb[2] !== w || !p || p.children.length !== 1 || !s.querySelector("polyline") || s.querySelector("text,rect,path,g")) continue;
+      var cs = getComputedStyle(p), cw = p.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+      if (!(cw > w + 4)) continue;
+      var f = cw / w, h = vb[3];
+      s.querySelectorAll("polyline,polygon").forEach(function (e) {
+        e.setAttribute("points", e.getAttribute("points").trim().split(/\s+/).map(function (q) { var xy = q.split(","); return (+xy[0] * f).toFixed(1) + "," + xy[1]; }).join(" "));
+      });
+      s.querySelectorAll("line").forEach(function (e) { ["x1", "x2"].forEach(function (k) { e.setAttribute(k, (+e.getAttribute(k) * f).toFixed(1)); }); });
+      s.querySelectorAll("circle").forEach(function (e) { e.setAttribute("cx", (+e.getAttribute("cx") * f).toFixed(1)); });
+      s.setAttribute("width", cw.toFixed(1)); s.setAttribute("viewBox", "0 0 " + cw.toFixed(1) + " " + h);
+    }
+  }
+  // the report redraws itself on every tap (page, toggle, date), so widen the lines whenever new content goes in
+  new MutationObserver(fixSpk).observe(pg, { childList: true, subtree: true });
 
   function txt(u) { return fetch(u + (u.indexOf("?") < 0 ? "?" : "&") + "t=" + Date.now(), { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error(u + " " + r.status); return r.text(); }); }
   var E = "engine/src/";
