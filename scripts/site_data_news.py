@@ -4,7 +4,7 @@ Sources: Google News searches (Oando, Brent crude, naira FX), the Nairametrics a
 (headlines naming Oando), and monthly Google News archive searches for FX and Brent since the cut date.
 Fields are joined with U+00A6, rows with U+00B6. Network errors on one source leave that source empty.
 """
-import html, json, os, re, sys, time, urllib.parse, urllib.request
+import concurrent.futures, email.utils, hashlib, html, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 from datetime import date, datetime, timedelta, timezone
 
@@ -146,22 +146,10 @@ try:
 except OSError:
     _bl = []
 BLOCK = {norm_key(l) for l in _bl if not l.lower().startswith("source:")}
-# Publishers that Google News has shown old articles from. Their Google items are kept only when the headline itself
-# shows it is current: this year or last year, a half or quarter, or an amount also named by another recent story.
+# Publishers that Google News has shown old articles from ("source:" lines). Their Google headlines are shown only
+# after their article has been read and its own date confirmed (see read_check). Publishers caught re-dating by the
+# reading step are added to this list by themselves (news_links.json, _watch).
 WATCH = {l.split(":", 1)[1].strip().lower() for l in _bl if l.lower().startswith("source:")}
-
-
-def current_head(h, others):
-    hl = " " + h.lower() + " "
-    if re.search(r"\b(%d|%d)\b" % (THIS_YEAR, THIS_YEAR - 1), hl) or any(m in hl for m in PERIOD[2:10]):
-        return True
-    amts = re.findall(r"(?:n|₦|\$)\s?(\d[\d,.]*\s?(?:bn|billion|trn|trillion|m|million)?)", hl)
-    amts = [a.replace(" ", "").replace(",", "") for a in amts if len(a.replace(",", "")) >= 3]
-    if any(a in o for a in amts for o in others):
-        return True
-    # a number in the headline (a meeting's 47th, a 203.8, a 1.65bn) that another recent story also gives
-    nums = [n.replace(",", "") for n in re.findall(r"\d[\d,.]*\d(?:st|nd|rd|th)?|\d{2,}(?:st|nd|rd|th)", hl)]
-    return any(n in o for n in nums for o in others)
 MEET = re.compile(r"\b(\d{1,3})(?:st|nd|rd|th)\s+(?:annual general meeting|agm|extraordinary general meeting|egm)\b", re.I)
 MKT = ["share", "stock", "ngx", "nse", "equit", "investor", "listing", "rights issue", "capital", "market"]
 
@@ -294,11 +282,15 @@ def ddg(h, site):
     return "https://duckduckgo.com/?" + urllib.parse.urlencode({"q": "\\" + q})
 
 
-def direct_links(rows, budget=80):
+def load_links():
     try:
-        cache = json.load(open(LINKS, encoding="utf-8"))
+        c = json.load(open(LINKS, encoding="utf-8"))
+        return c if isinstance(c, dict) else {}
     except Exception:
-        cache = {}
+        return {}
+
+
+def direct_links(rows, cache, budget=80):
     found = tried = 0
     for d, r in sorted(rows, key=lambda x: x[0], reverse=True):   # newest first, so new stories are looked up first
         u = r.get("u") or ""
@@ -314,7 +306,6 @@ def direct_links(rows, budget=80):
         cache[u] = hit
         r["direct"] = hit
         found += bool(hit)
-    live = {r.get("u") for _, r in rows}
     # a story the publisher's own site dates more than 30 days before Google's date is an old article given a new date
     wpd = cache.get("_wpdate", {})
     old = 0
@@ -327,10 +318,27 @@ def direct_links(rows, budget=80):
     rows[:] = [x for x in rows if not x[1].get("old")]
     keepd = {r.get("direct") for _, r in rows}
     cache["_wpdate"] = {k: v for k, v in wpd.items() if k in keepd}
-    cache = {k: v for k, v in cache.items() if k in ("_nowp", "_wpdate") or k in live}
+    print("news links: looked up %d, matched %d, old %d" % (tried, found, old), file=sys.stderr)
+
+
+SPECIAL = ("_nowp", "_nofeed", "_wpdate", "_read", "_seen", "_watch")
+
+
+def save_links(cache, rows, pool):
+    """Write news_links.json: the direct links of the rows shown, and the reading step's records."""
+    now = time.time()
+    keys = {hkey(r["h"], r.get("b")) for r in pool}
+    cache["_read"] = {k: v for k, v in cache.get("_read", {}).items() if k in keys or v[4] > now - 45 * 86400}
+    old = (TODAY - timedelta(days=200)).strftime("%y%m%d")
+    cache["_seen"] = {k: v for k, v in cache.get("_seen", {}).items() if v[:6] >= old}
+    yr = (TODAY - timedelta(days=365)).isoformat()
+    cache["_watch"] = {k: v for k, v in cache.get("_watch", {}).items() if v >= yr}
+    for s in ("_nowp", "_nofeed"):
+        cache[s] = {k: v for k, v in cache.get(s, {}).items() if v > now - 7 * 86400}
+    live = {r.get("u") for _, r in rows}
+    out = {k: v for k, v in cache.items() if k in SPECIAL or k in live}
     with open(LINKS, "w", encoding="utf-8") as f:
-        json.dump(cache, f, ensure_ascii=False, separators=(",", ":"))
-    print("news links: looked up %d, matched %d, cached %d, old %d" % (tried, found, len(cache) - 2, old), file=sys.stderr)
+        json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
 
 
 def link_for(r):
@@ -340,10 +348,476 @@ def link_for(r):
     return good_link(u, r["h"])
 
 
-def keep_on_outage(lines):
+# ---------------------------------------------------------------------------------------------------------------------
+# Reading each article before its headline is shown
+# ---------------------------------------------------------------------------------------------------------------------
+# Google News sometimes gives an old article a new date: the publisher lists it at a second address or updates it, and
+# Google shows the newer date (Proshare's 8 Dec 2026 rights issue article came back dated 20 Dec 2026). So a Google
+# headline dated in the last READ_DAYS days is shown only after its article has been read:
+#   1. The article is found on the publisher's own site: its WordPress search (which gives the publisher's own date),
+#      its search feed, or Bing News, which links straight to the article.
+#   2. The article page is opened and the publication date printed on it is read: the page's structured data, its
+#      published time tags, the date printed beside the headline, or a date in the article's address.
+#   3. A headline whose article is more than a day older than Google's date is moved to the article's own date, and a
+#      publisher caught doing this by 3 days or more is watched from then on. An article older than the site's history
+#      (D0) is dropped.
+#   4. A headline that has not been read yet is held back until it is; the next hourly run tries again.
+#   5. An article that cannot be read (the publisher refuses automated reading, or the page carries no date) is shown
+#      only when its publisher is not watched and, for Oando headlines, Google's own records hold no earlier copy of
+#      the same headline. A watched publisher's headline is shown only once its article has been read.
+# Results are kept in data/site/news_links.json (_read: one entry per headline and publisher, [result, date, how,
+# tries, time]; _seen: the first date each Oando headline was seen; _watch: publishers caught re-dating), so each
+# article is read only once. Environment settings for a one off backfill: NEWS_READ_DAYS, NEWS_READ_DAYS_OANDO,
+# NEWS_READ_SECONDS and NEWS_GCHECK_MAX.
+READ_DAYS = int(os.environ.get("NEWS_READ_DAYS", "14"))
+READ_DAYS_OANDO = int(os.environ.get("NEWS_READ_DAYS_OANDO", "45"))
+READ_SECONDS = float(os.environ.get("NEWS_READ_SECONDS", "110"))
+GCHECK_MAX = int(os.environ.get("NEWS_GCHECK_MAX", "8"))
+TRIES = 2   # runs that try a headline whose article was not found or did not answer, before it counts as unreadable
+ADDRESS = {"proshare.co": "https://proshare.co/articles/{slug}"}
+HDRS = dict(UA, **{"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "Accept-Language": "en"})
+
+
+def hkey(h, b=""):
+    return hashlib.sha1((norm_key(h) + "|" + (b or "").strip().lower()).encode("utf-8")).hexdigest()[:12]
+
+
+def pub(r):
+    return (r.get("b") or "").strip().lower()
+
+
+def is_google(r):
+    return (r.get("u") or "").startswith("https://news.google.com/")
+
+
+def title_match(a, b, need=0.9):
+    """True when headline a and title b name the same article (b may also carry the site's name). The headline's
+    first word must be there too, so "Oando Plc Q1 2026 Unaudited Financial Statement" never matches another
+    company's statement with the same wording."""
+    la = words(a)
+    wa, wb = set(la), set(words(b))
+    if not wa or not wb or la[0] not in wb:
+        return False
+    c = len(wa & wb)
+    return c >= need * len(wa) and c >= 0.6 * len(wb)
+
+
+def fetch(url, timeout=15, limit=2500000):
+    """One plain request. Returns (status, final address, body); status 0 means no answer."""
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=HDRS), timeout=timeout) as r:
+            return r.status, r.geturl(), r.read(limit)
+    except urllib.error.HTTPError as e:
+        return e.code, url, b""
+    except Exception:
+        return 0, url, b""
+
+
+def iso_dt(s):
+    """A date, or date and time, written in a page's data, as UTC without a zone (noon when no time is given)."""
+    m = re.match(r"\s*(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::\d{2})?(?:\.\d+)?\s*(Z|[+-]\d{2}:?\d{2})?)?", s or "")
+    if not m:
+        return None
+    try:
+        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if not m.group(4):
+            return datetime(y, mo, d, 12, 0)
+        tz = m.group(6)
+        off = timedelta(hours=1) if not tz else timedelta(0) if tz == "Z" else \
+            (1 if tz[0] == "+" else -1) * timedelta(hours=int(tz[1:3]), minutes=int(tz[-2:]))
+        return datetime(y, mo, d, int(m.group(4)), int(m.group(5))) - off
+    except ValueError:
+        return None
+
+
+MONTHS = {m: i for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split(), 1)}
+MON = r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+VIS = [re.compile(r"\b" + MON + r" (\d{1,2})(?:st|nd|rd|th)? (20\d{2})\b"),        # dec 07 2026, december 7th 2026
+       re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)? (?:of )?" + MON + r" (20\d{2})\b"),   # 7 december 2026
+       re.compile(r"\b(20\d{2}) (\d{2}) (\d{2})\b")]                                    # 2026 12 07, from 2026-12-07
+
+
+def flat(s):
+    """Lower case words only, the same way on a page and in a headline, so a headline can be found on its page."""
+    return " ".join(re.sub(r"[^a-z0-9₦$% ]+", " ", html.unescape(s).lower().replace("’", "'")).split())
+
+
+def page_text(s):
+    s = re.sub(r"(?is)<head\b.*?</head>", " ", s)
+    s = re.sub(r"(?is)<(script|style|noscript|svg|template)\b.*?</\1>", " ", s)
+    return flat(re.sub(r"(?s)<[^>]+>", " ", s))
+
+
+def date_in(z, last=False):
+    hits = []
+    for k, rx in enumerate(VIS):
+        for m in rx.finditer(z):
+            g = m.groups()
+            try:
+                d = date(int(g[2]), MONTHS[g[0][:3]], int(g[1])) if k == 0 else \
+                    date(int(g[2]), MONTHS[g[1][:3]], int(g[0])) if k == 1 else date(int(g[0]), int(g[1]), int(g[2]))
+            except (ValueError, KeyError):
+                continue
+            if date(2000, 1, 1) <= d <= TODAY + timedelta(days=1):
+                hits.append((m.start(), d))
+    hits.sort()
+    return (hits[-1] if last else hits[0])[1] if hits else None
+
+
+def printed_date(text, h):
+    """The date printed beside the headline on its page: just after it (where the byline is), else just before it."""
+    nh = flat(h)
+    toks = nh.split()
+    if len(toks) < 3:
+        return None
+    probe = " ".join(toks[:6])
+    i = text.find(probe)
+    while i >= 0:
+        d = date_in(text[i + len(nh): i + len(nh) + 240]) or date_in(text[max(0, i - 160): i], last=True)
+        if d:
+            return d
+        i = text.find(probe, i + 1)
+    return None
+
+
+LD = re.compile(r"(?is)<script[^>]+application/ld\+json[^>]*>(.*?)</script>")
+META = re.compile(r"(?is)<meta\b[^>]*>")
+PUBKEYS = {"article:published_time", "og:article:published_time", "og:published_time", "published_time", "pubdate",
+           "publishdate", "publish-date", "publish_date", "datepublished", "dc.date.issued", "dcterms.created",
+           "dc.date", "sailthru.date", "parsely-pub-date", "article.published", "original-publish-date"}
+
+
+def attr(tag, name):
+    m = re.search(r"\b" + name + r"\s*=\s*([\"'])(.*?)\1", tag, re.I | re.S)
+    return m.group(2) if m else ""
+
+
+def page_title(s):
+    for tag in META.findall(s[:400000]):
+        if (attr(tag, "property") or attr(tag, "name")).lower() in ("og:title", "twitter:title"):
+            t = html.unescape(attr(tag, "content")).strip()
+            if t:
+                return t
+    m = re.search(r"(?is)<title[^>]*>(.*?)</title>", s)
+    return html.unescape(m.group(1)).strip() if m else ""
+
+
+def page_date(s, h, url):
+    """The article's publication date as its page gives it, read the way a reader would."""
+    for blk in LD.findall(s):
+        for v in re.findall(r'"datePublished"\s*:\s*"([^"]+)"', blk):
+            d = iso_dt(v)
+            if d:
+                return d, "page data"
+    for tag in META.findall(s[:600000]):
+        k = (attr(tag, "property") or attr(tag, "name") or attr(tag, "itemprop")).lower()
+        if k in PUBKEYS:
+            d = iso_dt(attr(tag, "content"))
+            if d:
+                return d, "page tags"
+    m = re.search(r"(?is)<time\b[^>]*(?:itemprop\s*=\s*[\"']datePublished|\bpubdate\b|class\s*=\s*[\"'][^\"']*(?:publish|entry-date|post-date))[^>]*>", s)
+    if m:
+        d = iso_dt(attr(m.group(0), "datetime"))
+        if d:
+            return d, "page tags"
+    d = printed_date(page_text(s), h)
+    if d:
+        return datetime(d.year, d.month, d.day, 12, 0), "printed date"
+    m = re.search(r"/(20\d{2})/(\d{2})/(\d{2})/", url)
+    if m:
+        return iso_dt("%s-%s-%s" % m.groups()), "address"
+    return None, ""
+
+
+def pick(cands, gd):
+    """From the articles found with the headline's title [(date, address, how)], the one dated nearest Google's date gd,
+    as (date, address, how, sure). sure is False when the title recurs (several articles carry it, or the address has a
+    repeat number such as "-34", as daily market reports do) and none of them is within a day of Google's date: then
+    the right article cannot be told apart, and its date proves nothing."""
+    cands = [c for c in cands if c[0]]
+    if not cands:
+        return None
+    best = min(cands, key=lambda c: (abs((c[0].date() - gd).days), c[0]))
+    near = abs((best[0].date() - gd).days) <= 1
+    paths = {urllib.parse.urlparse(c[1]).netloc + urllib.parse.urlparse(c[1]).path.rstrip("/") for c in cands}
+    recurring = len(paths) > 1 or re.search(r"-\d{1,3}/?$", urllib.parse.urlparse(best[1]).path or "")
+    return best[0], best[1], best[2], bool(near or not recurring)
+
+
+def read_article(r, nowp, nofeed, t_end):
+    """Find r's article on its publisher's site and read its date. Returns (result, date, how, address, notes), result
+    being ok, recurring, blocked, nodate, nomatch, nourl, error or late (out of time, try again next run)."""
+    h, su, gd = r["h"], r.get("su") or "", r["d"]
+    p = urllib.parse.urlparse(su)
+    dom = p.netloc.lower()
+    base = (p.scheme or "https") + "://" + dom
+    bare = dom[4:] if dom.startswith("www.") else dom
+    q = " ".join(words(h)[:8])
+    notes, urls, found = {}, [], []
+
+    def done(c):
+        d, u, how, sure = c
+        return ("ok" if sure else "recurring"), d, how, u, notes
+
+    if time.time() > t_end:
+        return "late", None, "", "", notes
+    if dom and dom not in nowp:   # 1. the publisher's WordPress search, which gives its own dates
+        st, _, b = fetch(base + "/wp-json/wp/v2/posts?" + urllib.parse.urlencode({"search": q, "per_page": "20", "_fields": "link,title,date"}), 12)
+        try:
+            got = json.loads(b) if st == 200 else None
+        except ValueError:
+            got = None
+        if isinstance(got, list):
+            for x in got:
+                try:
+                    if title_match(h, html.unescape(x["title"]["rendered"])) and str(x["link"]).startswith("http"):
+                        found.append((iso_dt(x.get("date") or ""), x["link"], "publisher search"))
+                except (KeyError, TypeError):
+                    continue
+        elif st:
+            notes["nowp"] = dom
+    if dom and dom not in nofeed and not found and time.time() < t_end:   # 2. its search feed
+        st, _, b = fetch(base + "/?" + urllib.parse.urlencode({"s": q, "feed": "rss2"}), 12)
+        if st == 200 and b.lstrip()[:5] in (b"<?xml", b"<rss "):
+            try:
+                items = list(ET.fromstring(b).iter("item"))
+            except ET.ParseError:
+                items = []
+            for it in items:
+                t, l, pd = it.findtext("title") or "", (it.findtext("link") or "").strip(), it.findtext("pubDate") or ""
+                if title_match(h, html.unescape(t)) and l.startswith("http"):
+                    try:
+                        d = email.utils.parsedate_to_datetime(pd).astimezone(timezone.utc).replace(tzinfo=None)
+                    except (TypeError, ValueError):
+                        d = None
+                    found.append((d, l, "publisher feed"))
+        elif st:
+            notes["nofeed"] = dom
+    c = pick(found, gd)
+    if c:
+        return done(c)
+    urls = [u for d, u, how in found]
+    if not urls and time.time() < t_end:   # 3. Bing News, which links straight to the article
+        for qq in ['"%s"' % h] + (["%s site:%s" % (q, bare)] if bare else []):
+            st, _, b = fetch("https://www.bing.com/news/search?" + urllib.parse.urlencode({"q": qq, "format": "rss"}), 15)
+            if st != 200:
+                continue
+            try:
+                items = list(ET.fromstring(b).iter("item"))
+            except ET.ParseError:
+                continue
+            for it in items:
+                real = urllib.parse.parse_qs(urllib.parse.urlparse(it.findtext("link") or "").query).get("url", [""])[0]
+                host = urllib.parse.urlparse(real).netloc.lower()
+                if real and bare and (host == bare or host.endswith("." + bare)) and real not in urls \
+                        and title_match(h, html.unescape(it.findtext("title") or "")):
+                    urls.append(real)
+            if urls:
+                break
+    if not urls and bare in ADDRESS:   # 4. publishers whose article address is made from the headline
+        urls.append(ADDRESS[bare].format(slug=re.sub(r"-+", "-", re.sub(r"[^a-z0-9. -]+", "", html.unescape(h).lower()).strip().replace(" ", "-"))))
+    if not urls:
+        return ("late" if time.time() > t_end else "nourl"), None, "", "", notes
+    res, read = "error", []
+    for u in urls[:3]:   # open the article and read its date
+        if time.time() > t_end:
+            break
+        st, final, b = fetch(u, 15)
+        s = b.decode("utf-8", "replace") if b else ""
+        if st in (401, 403, 429, 451) or "<title>Just a moment" in s[:6000]:
+            res = "blocked"
+            continue
+        if st != 200 or not s:
+            continue
+        t = page_title(s)
+        if t and not title_match(h, t, 0.8):
+            res = "nomatch" if res == "error" else res
+            continue
+        d, how = page_date(s, h, final)
+        if d:
+            read.append((d, final, how))
+        else:
+            res = "nodate"
+    c = pick(read, gd)
+    if c:
+        return done(c)
+    if time.time() > t_end and res == "error":
+        return "late", None, "", "", notes
+    return res, None, "", urls[0], notes
+
+
+def google_copy(r):
+    """The earliest date of an earlier copy of r's headline from the same publisher in Google's records, None when
+    there is none, or False when Google did not answer."""
+    fails, best = GOOGLE[1], None
+    for q in ('"%s"' % r["h"], '"%s" before:%s' % (r["h"], (r["d"] - timedelta(days=1)).isoformat())):
+        for x in rss(q, "en-NG", "NG", "NG:en"):
+            if pub(x) == pub(r) and title_match(r["h"], x["h"]) and (best is None or x["p"] < best):
+                best = x["p"]
+        time.sleep(1)
+    if GOOGLE[1] > fails:
+        return False
+    return best if best and best.date() < r["d"] - timedelta(days=1) else None
+
+
+def first_seen(items, cache):
+    """The first date each Oando headline was seen. A headline that comes back later with a newer date keeps it."""
+    seen = cache.setdefault("_seen", {})
+    for r in items:
+        if r.get("tag") != "Oando":
+            continue
+        k, s = hkey(r["h"], r.get("b")), r["p"].strftime("%y%m%d%H%M")
+        f = seen.get(k)
+        if f is None or s < f:
+            seen[k] = s
+        elif datetime.strptime(f, "%y%m%d%H%M").date() < r["p"].date() - timedelta(days=1):
+            print("first seen earlier:", r.get("b"), "|", r["h"][:80], r["p"].date(), "->", f[:6], file=sys.stderr)
+            r["p"] = datetime.strptime(f, "%y%m%d%H%M")
+
+
+def day_page(r):
+    """True for a page that a publisher rewrites each day under one address, such as "Black Market Dollar to Naira
+    Exchange Rate Today, Tuesday, December 15, 2026": the headline names Google's date, so the page's first
+    publication date does not make it old."""
+    hd = date_in(flat(r["h"]))
+    return bool(hd) and abs((hd - r["d"]).days) <= 1
+
+
+def select(pool):
+    """Up to 3 headlines a day for each kind of news, the best scored first."""
+    groups = {}
+    for r in pool:
+        groups.setdefault((r["tag"], r["d"]), []).append(r)
+    rows = []
+    for (tag, d), lst in groups.items():
+        lst.sort(key=lambda x: (-x["s"], -x["p"].timestamp(), x["u"]))
+        for r in lst[:3]:
+            rows.append((d, r))
+    rows.sort(key=lambda x: x[0])
+    return rows
+
+
+def read_check(pool, cache):
+    """Read the articles behind the Google headlines that would be shown (see the notes above). Returns the rows to
+    show and the headlines held back or moved, which keep_on_outage must not bring back from the last file."""
+    rd = cache.setdefault("_read", {})
+    learned = cache.setdefault("_watch", {})
+    nowp_c, nofeed_c = cache.setdefault("_nowp", {}), cache.setdefault("_nofeed", {})
+    nowp = {d for d, t in nowp_c.items() if t > time.time() - 7 * 86400}
+    nofeed = {d for d, t in nofeed_c.items() if t > time.time() - 7 * 86400}
+    t_end, now = time.time() + READ_SECONDS, int(time.time())
+    tried, gtried, stats, gdone = set(), set(), {}, 0
+
+    def key(r):
+        return hkey(r["h"], r.get("b"))
+
+    def window(r):
+        return is_google(r) and r["d"] >= TODAY - timedelta(days=READ_DAYS_OANDO if r["tag"] == "Oando" else READ_DAYS)
+
+    def decide(r, final):
+        """r as it may be shown: unchanged, moved to its article's own date, or None to hold it back."""
+        if not is_google(r):
+            return r
+        e = rd.get(key(r))
+        if e and e[0] in ("ok", "na") and e[1] and not day_page(r):
+            d = datetime.strptime(e[1], "%Y-%m-%d %H:%M")
+            if d.date() < r["d"] - timedelta(days=1):
+                return None if d.date() < D0 else dict(r, p=d, d=d.date(), moved=r["d"])
+        if e and e[0] == "ok":
+            return r
+        if e and e[0] == "na":
+            if pub(r) in WATCH or pub(r) in learned:
+                return None
+            if r["tag"] == "Oando" and e[2] != "google":
+                return r if not final else None   # waits for the check of Google's records
+            return r
+        if not window(r):
+            return r
+        return r if not final else None   # not read yet
+
+    for _ in range(10):
+        rows = select([x for x in (decide(r, False) for r in pool) if x])
+        todo, gtodo = [], []
+        for d, r in rows:
+            k = key(r)
+            e = rd.get(k)
+            if not is_google(r):
+                continue
+            if (e is None or e[0] == "try") and window(r) and k not in tried:
+                todo.append(r)
+            elif e and e[0] == "na" and r["tag"] == "Oando" and e[2] != "google" and k not in gtried \
+                    and pub(r) not in WATCH and pub(r) not in learned:
+                gtodo.append(r)
+        if (not todo and not gtodo) or time.time() > t_end:
+            break
+        with concurrent.futures.ThreadPoolExecutor(6) as ex:
+            futs = {}
+            for r in todo:
+                tried.add(key(r))
+                futs[ex.submit(read_article, r, nowp, nofeed, t_end)] = r
+            for f in concurrent.futures.as_completed(futs):
+                r = futs[f]
+                k = key(r)
+                try:
+                    res, d, how, url, notes = f.result()
+                except Exception as ex_err:  # noqa
+                    res, d, how, url, notes = "error", None, "", "", {}
+                if notes.get("nowp"):
+                    nowp_c[notes["nowp"]] = time.time()
+                    nowp.add(notes["nowp"])
+                if notes.get("nofeed"):
+                    nofeed_c[notes["nofeed"]] = time.time()
+                    nofeed.add(notes["nofeed"])
+                if res == "late":
+                    continue
+                stats[res] = stats.get(res, 0) + 1
+                n = (rd.get(k) or [None, "", "", 0, 0])[3] + 1
+                if url and not cache.get(r["u"]):
+                    cache[r["u"]] = url   # the article's own address, used as the headline's link
+                if res == "ok":
+                    rd[k] = ["ok", d.strftime("%Y-%m-%d %H:%M"), how, n, now]
+                    if d.date() <= r["d"] - timedelta(days=3) and pub(r) and not day_page(r):
+                        learned[pub(r)] = TODAY.isoformat()   # this publisher re-dates: its articles must be read
+                elif res in ("blocked", "nodate", "recurring") or n >= TRIES:
+                    rd[k] = ["na", "", res, n, now]
+                else:
+                    rd[k] = ["try", "", res, n, now]
+        for r in gtodo:
+            if gdone >= GCHECK_MAX or time.time() > t_end:
+                break
+            gdone += 1
+            k = key(r)
+            gtried.add(k)
+            best = google_copy(r)
+            if best is False:
+                continue
+            rd[k] = ["na", best.strftime("%Y-%m-%d %H:%M") if best else "", "google", rd[k][3], now]
+
+    would = {id(r) for d, r in select([x for x in (decide(r, False) for r in pool) if x])}
+    shown, drop, moved, held = [], set(), [], 0
+    for r in pool:
+        x = decide(r, True)
+        if x is None:
+            drop.add(r["h"])
+            held += id(r) in would
+        else:
+            if x is not r:
+                moved.append((r, x))
+                drop.add(r["h"])
+            shown.append(x)
+    rows = select(shown)
+    print("read check: %s; %d moved to the article's own date, %d held back, %d checked in Google's records" % (
+        ", ".join("%s %d" % kv for kv in sorted(stats.items())) or "nothing new to read", len(moved), held, gdone), file=sys.stderr)
+    for r, x in sorted(moved, key=lambda m: m[0]["d"], reverse=True)[:40]:
+        print("  moved:", r.get("b"), "|", r["h"][:80], "|", r["d"], "->", x["d"], file=sys.stderr)
+    return rows, drop
+
+
+def keep_on_outage(lines, drop=()):
     """A refresh where a news source did not answer (Google News refusing the runner for a while, a site down) must not
     empty the site's news. For each kind of news (Oando, FX, Crude and the two archives), if this run found less than
-    half of the rows the last good file had, the last file's rows of that kind are kept, with any new rows added."""
+    half of the rows the last good file had, the last file's rows of that kind are kept, with any new rows added.
+    Headlines the reading step held back or moved (drop) are never brought back from the last file."""
     try:
         old = [l for l in open(OUT, encoding="utf-8").read().split(R) if l.strip()]
     except OSError:
@@ -359,7 +833,7 @@ def keep_on_outage(lines):
         o, n = og.get(tag, []), ng.get(tag, [])
         if len(o) >= 10 and len(n) < 0.5 * len(o):
             heads = {l.split(F)[4] for l in n}
-            merged = n + [l for l in o if l.split(F)[4] not in heads]
+            merged = n + [l for l in o if l.split(F)[4] not in heads and l.split(F)[4] not in drop]
             print("news outage for %s: this run found %d rows, last file had %d; kept the last rows" % (tag, len(n), len(o)), file=sys.stderr)
             out += merged
         else:
@@ -369,18 +843,22 @@ def keep_on_outage(lines):
 
 
 def main():
+    cache = load_links()
     # Google News live feed (Oando News)
     g = []
     for q, tag, loc in (("Oando", "Oando", ("en-NG", "NG", "NG:en")), ("Oando PLC", "Oando", ("en-NG", "NG", "NG:en")), ("Oando shares", "Oando", ("en-NG", "NG", "NG:en")), ("Brent crude oil price", "Crude", ("en-NG", "NG", "NG:en")), ("naira exchange rate CBN", "FX", ("en-NG", "NG", "NG:en"))):
         for r in rss(q, *loc):
             if not old_head(r["h"]) and norm_key(r["h"]) not in BLOCK:
                 g.append(dict(r, tag=tag, so=3))
-    g.sort(key=lambda x: x["p"], reverse=True)
+    # The same headline can come back from two searches with two dates, when Google lists the article at two addresses
+    # (the 8 Dec 2026 Proshare rights issue article came back from "Oando PLC" dated 20 Dec). Keep the earliest date.
+    g.sort(key=lambda x: x["p"])
     seen, gd = set(), []
     for r in g:
         if r["h"] in seen:
             continue
         seen.add(r["h"]); gd.append(r)
+    first_seen(gd, cache)
     since = TODAY - timedelta(days=430)
     nb = oando_site(since) + wp("https://nairametrics.com", "Nairametrics", since) + wp("https://businessday.ng", "BusinessDay", since)
     allr = nb + gd
@@ -417,33 +895,20 @@ def main():
                             if echoes >= 2:
                                 break
                 stale = echoes >= 2
-        if not stale and r["so"] == 3 and r["tag"] == "Oando" and (r.get("b") or "").strip().lower() in WATCH:
-            others = [o["h"].lower().replace(" ", "").replace(",", "") for o in D
-                      if o is not r and (o.get("b") or "").strip().lower() not in WATCH and r["d"] - timedelta(days=60) <= o["d"] <= r["d"]]
-            stale = not current_head(r["h"], others)
-            if stale:
-                print("watched publisher, headline not shown to be current:", r["b"], "|", r["h"][:80], file=sys.stderr)
         if not stale and r["d"] >= D0:
             r["s"] = 1000 - rank_of(r["tag"], r["h"]) + (5 if r["so"] == 0 else 0)  # Oando's own releases always make the day's list
             keep.append(r)
     pool = keep + archive("FXA") + archive("BRA")
-    groups = {}
-    for r in pool:
-        groups.setdefault((r["tag"], r["d"]), []).append(r)
-    rows = []
-    for (tag, d), lst in groups.items():
-        lst.sort(key=lambda x: (-x["s"], -x["p"].timestamp(), x["u"]))
-        for r in lst[:3]:
-            rows.append((d, r))
-    rows.sort(key=lambda x: x[0])
+    rows, drop = read_check(pool, cache)   # read each article before its headline is shown
 
-    direct_links(rows)
+    direct_links(rows, cache)
+    save_links(cache, rows, pool)
 
     def num(v):
         v = round(v, 2)
         return str(int(v)) if v == int(v) else repr(v)
     lines = [F.join([r["tag"], d.isoformat(), r["p"].strftime("%Y-%m-%d %H:%M"), num(r["s"]), r["h"], r["b"] or "", link_for(r)]) for d, r in rows]
-    lines = keep_on_outage(lines)
+    lines = keep_on_outage(lines, drop)
     text = R.join(lines)
     if not lines:
         sys.exit("no news rows built; leaving the old file")
@@ -458,4 +923,5 @@ def main():
         sys.exit(3)
 
 
-main()
+if __name__ == "__main__":
+    main()

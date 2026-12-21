@@ -1,5 +1,10 @@
-# Old articles that Google News shows with a new date. One headline per line.
+# Headlines never to show: old articles that Google News shows with a new date, and stock quote pages that Google lists
+# as news. One headline per line.
+# A "source:" line names a publisher whose Google headlines are shown only after the article has been read on its own
+# site and its date confirmed (publishers caught re-dating are also added by themselves, in news_links.json).
 Oando Plc: Investors' sentiments mixed on Right Issue offer Price
 Nigeria: Oando launches rights issue
 source: Proshare
 source: African Energy
+Oando PLC (QR3.F) latest stock news and headlines
+Oando Plc (OANDO) — NGX
