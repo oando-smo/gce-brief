@@ -362,4 +362,18 @@ Total new shut-in impact: -2,006 bopd / -24.0 mmscfd**¦The OBF 2Ss flowline lea
 AZU 1-ST remains on the SAR deferred list for a flowline leak, now in its twenty-fourth week.
 ISO 4S and IRRI 3ST remain shut for pressure build up surveys (32 and 30 days).
 LAR deferred list fell 1,113 bopd / 15.97 mmscfd as the four Akri wells came off and AKR 5L went on.
-Deferred lists total 4,477 bopd / 42.28 mmscfd (JV): LAR 3,669 bopd / 41.95 mmscfd, SAR 808 bopd / 0.33 mmscfd.
+Deferred lists total 4,477 bopd / 42.28 mmscfd (JV): LAR 3,669 bopd / 41.95 mmscfd, SAR 808 bopd / 0.33 mmscfd.¶2026-12-18¦Production rose 762 boepd week on week to 41.0 kboepd and the gap narrowed to -30.1% from -31.4%. OML 56 recovered 1,148 boepd as injection into UPIL and the ASE River resumed, while OERNL fell 383 boepd as NGL dropped 354 bpd after the compressor trips and gas fell 1.74 mmscfd with AKR 4L and AKR 9L shut for gas export line maintenance.¦AKR 3T and OGB 6Ls reopened on 12th December (+272 bopd / +0.34 mmscfd); OGB 6Ls came off the SAR list.
+OLE 3L and IRRI 4T reopened on 15th December (+622 bopd / +6.56 mmscfd) and came off the LAR list.
+AKR 4L reopened on 18th December after five days shut for gas export line maintenance (+286 bopd / +9.80 mmscfd).
+OML 56 crude injection resumed into UPIL after Obodeti truckline maintenance, and into the ASE River on 17th December after the Brass terminal tank top issue (oil +841 bopd).
+
+Quantified restored volume: +1,180 bopd / +16.71 mmscfd¦AKR 9L was shut in on 13th December for planned gas export line maintenance (-469 bopd / -3.78 mmscfd) and is on the LAR list.
+AKR 4L was shut in on 13th December for the same maintenance (-286 bopd / -9.80 mmscfd) and reopened on 18th December.
+OSH 1L was shut in on 17th December to manage GB level (-48 bopd / -1.81 mmscfd).
+EOC 360B and OBOB 1620B compressors tripped on 11th December, cutting NGL output, and were restarted on 12th December.
+
+Total new shut-in impact: -1,209 bopd / -19.6 mmscfd**¦A leaking valve on Tuomo 4T, replaced in about 5 hours on 10th December (-406 bopd / -4.17 mmscfd), was the only integrity event reported.
+AZU 1-ST remains on the SAR deferred list for a flowline leak and is now the only well on it.
+ISO 4S and IRRI 3ST remain shut for pressure build up surveys (39 and 37 days).
+LAR deferred list fell 1,044 bopd / 9.79 mmscfd as OLE 3L, IRRI 4T and AKR 3T came off and AKR 9L and OSH 1L went on.
+Deferred lists total 3,212 bopd / 32.26 mmscfd (JV): LAR 2,625 bopd / 32.16 mmscfd, SAR 587 bopd / 0.10 mmscfd.
