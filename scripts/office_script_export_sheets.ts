@@ -42,6 +42,9 @@ function fingerprint(str: string): string {
   return (h2 >>> 0).toString(16).padStart(8, "0") + (h1 >>> 0).toString(16).padStart(8, "0");
 }
 
+// The long daily sheets: only the recent rows are read, however far down the formulas run. Column B's last filled row is the end of the data.
+function recentRange(ws: ExcelScript.Worksheet, since: string): ExcelScript.Range { const text = ws.getRange("B:B").getUsedRange(true); const heads = ws.getRange("1:1").getUsedRange(true); if (!text || !heads) { return undefined; } const end = text.getRowIndex() + text.getRowCount(); let from = end; let top = ""; while (from > 1 && (top === "" || top >= since)) { from = Math.max(1, from - 500); const cell = ws.getRangeByIndexes(from, 0, 1, 1).getValue(); top = typeof cell === "number" && cell > 0 ? isoFromSerial(cell) : ""; } return end > from ? ws.getRangeByIndexes(from, 0, end - from, heads.getColumnCount()) : undefined; }
+
 function main(workbook: ExcelScript.Workbook, received: string, sinceDays: number = 3): string {
   let have: { [sheet: string]: string } = {};
   try {
@@ -76,12 +79,14 @@ function main(workbook: ExcelScript.Workbook, received: string, sinceDays: numbe
     if (!ws) {
       continue;
     }
-    const range = ws.getUsedRange(true);
+    const recent = spec.window && !spec.days;
+    const range = recent ? recentRange(ws, sinceFor(sinceDays)) : ws.getUsedRange(true);
     if (!range) {
       continue;
     }
-    const values = range.getValues();
-    const formats = range.getNumberFormats();
+    const top = recent ? ws.getRangeByIndexes(0, 0, 1, range.getColumnCount()) : range;
+    const values = recent ? top.getValues().concat(range.getValues()) : range.getValues();
+    const formats = recent ? top.getNumberFormats().concat(range.getNumberFormats()) : range.getNumberFormats();
     if (values.length === 0) {
       continue;
     }
