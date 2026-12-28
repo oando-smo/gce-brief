@@ -116,7 +116,7 @@
     return same && k.view === VIEW ? k.sc || [] : [];
   }
   // the site calls these around a view switch: the view being left writes its choices, the view being shown takes them up
-  function picks(S, fl, pvd, pv) { return JSON.stringify([S.d, S.cm, S.per, S.pd, S.og, S.fxv, S.brv, S.spw, S.tier, S.dw, S.ow, fl, pvd, pv]); }
+  function picks(S, fl, pvd, pv) { return JSON.stringify([S.d, S.cm, S.per, S.pd, S.og, S.fxv, S.brv, S.spw, S.mk, S.tier, S.dw, S.ow, fl, pvd, pv]); }
   window.__gceSave = function () { saved = ""; save(); };
   window.__gceSync = function () {
     var k = null; try { k = JSON.parse(sessionStorage.getItem(KEY) || "null"); } catch (e) {}

@@ -381,13 +381,13 @@
     // otherwise TradingView, whose span widens until the selected date is in view
     // From 1 December 2026 the chart is always our own recorded one; TradingView only serves dates up to 30 November 2026
     var useOwn = /^\d{4}-\d{2}-\d{2}$/.test(s.dt || "") && s.dt > "2026-11-30";
-    var day = intraday(s.dt, s.td), has = day && day.points && day.points.length >= 1, own = useOwn || (day && day.points && day.points.length >= 2);
+    var jse = s.mk === "JSE", day = intraday(s.dt, s.td, jse), has = day && day.points && (day.points.length >= 1 || (jse && day.prev_close != null)), own = useOwn || jse || (day && day.points && day.points.length >= 2);
     var ic = document.getElementById("ich");
     if (own) {
       if (!ic) { ic = document.createElement("div"); ic.id = "ich"; lvs.appendChild(ic); }
       sized(ic); ic.style.display = "block";
       if (has) drawIntra(ic, day, W / z, H / z);
-      else if (ic._key !== "none") { ic._key = "none"; ic.innerHTML = '<div style="height:100%;display:flex;align-items:center;justify-content:center;font:600 ' + Math.round(Math.max(13, Math.min(18, (W / z) / 34))) + 'px Helvetica,Arial,sans-serif;color:#6B6E80;text-align:center;padding:0 16px">' + (day === null && IDAY[s.dt] && IDAY[s.dt].busy ? "Loading prices..." : "No OANDO prices recorded yet for " + s.dt + ".") + '</div>'; }
+      else { var msg = '<div style="height:100%;display:flex;align-items:center;justify-content:center;font:600 ' + Math.round(Math.max(13, Math.min(18, (W / z) / 34))) + 'px Helvetica,Arial,sans-serif;color:#6B6E80;text-align:center;padding:0 16px">' + (day === null && IDAY[(jse ? "jse/" : "") + s.dt] && IDAY[(jse ? "jse/" : "") + s.dt].busy ? "Loading prices..." : "No OANDO " + (jse ? "JSE " : "") + "prices recorded yet for " + s.dt + ".") + '</div>'; if (ic._key !== msg) { ic._key = msg; ic.innerHTML = msg; } }
       var tf = lvs.querySelector("iframe"); if (tf) tf.style.display = "none";
     } else {
       if (ic) ic.style.display = "none";
@@ -402,13 +402,13 @@
   // ---- recorded intraday prices: data/intraday/<yyyy-mm-dd>.json, written every 10 minutes during NGX hours
   // by the "Record OANDO intraday price" GitHub job from NGN Market (which refreshes about every 20 minutes)
   var IDAY = {};
-  function intraday(dt, td) {
+  function intraday(dt, td, jse) {   // jse: the Johannesburg listing, data/intraday/jse/<yyyy-mm-dd>.json, written by fetch_market.py
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dt || "")) return null;
-    var e = IDAY[dt], now = Date.now(), live = dt === td;
+    var ky = (jse ? "jse/" : "") + dt, e = IDAY[ky], now = Date.now(), live = dt === td;
     if (!e || (!e.busy && now - e.at > (live ? 120000 : (e.data ? 36e5 : 6e5)))) {
-      e = IDAY[dt] = e || { data: null, at: 0 };
+      e = IDAY[ky] = e || { data: null, at: 0 };
       e.busy = true; e.at = now;
-      fetch("data/intraday/" + dt + ".json?t=" + now, { cache: "no-store" })
+      fetch("data/intraday/" + ky + ".json?t=" + now, { cache: "no-store" })
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (d) { e.data = d; e.key = ""; }, function () {})
         .then(function () { e.busy = false; placeLive(); });
@@ -416,6 +416,7 @@
     return e.data;
   }
   function fmtN(v) { return v == null ? "" : v.toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function cents(v) { return v == null ? "" : String(Math.round(v * 10) / 10); }   // the JSE quotes Oando in South African cents
   function hm(t) { var a = String(t).split(":"); return (+a[0]) * 60 + (+a[1] || 0); }
   function mil(v) { return v >= 1e9 ? (v / 1e9).toFixed(2) + "bn" : v >= 1e6 ? (v / 1e6).toFixed(1) + "m" : v >= 1e3 ? Math.round(v / 1e3) + "k" : String(Math.round(v)); }
   function clock(m) { return ("0" + Math.floor(m / 60)).slice(-2) + ":" + ("0" + (m % 60)).slice(-2); }
@@ -424,13 +425,16 @@
   function clearMark() { var el = document.getElementById("ich"); if (el && el._clear && el._sel != null) el._clear(); }
   document.addEventListener("pointerdown", function (e) { var el = document.getElementById("ich"); if (el && !el.contains(e.target)) clearMark(); }, true);
   function drawIntra(el, d, w, h) {
-    var key = JSON.stringify([d.date, d.updated, d.points.length, Math.round(w), Math.round(h)]);
+    var J = d.market === "JSE", cur = function (v) { return J ? cents(v) + "c" : "₦" + fmtN(v); }, num = J ? cents : fmtN, OPEN = J ? 480 : 600;
+    var key = JSON.stringify([d.market, d.date, d.updated, d.points.length, Math.round(w), Math.round(h)]);
     if (el._key === key) return; el._key = key;
-    if (el._day !== d.date) { el._day = d.date; el._sel = null; }
+    if (el._day !== d.date + J) { el._day = d.date + J; el._sel = null; }
     var pts = d.points.map(function (p) { return { x: hm(p.t), y: p.p, t: p.t, v: p.v }; });
     var pc0 = d.prev_close;
     // start the line at yesterday's close at the 10:00 open so it runs from there to the latest price
-    if (pc0 != null && pts.length && pts[0].x > 600) pts.unshift({ x: 600, y: pc0, t: "10:00", anchor: 1, v: 0 });
+    if (pc0 != null && pts.length && pts[0].x > OPEN) pts.unshift({ x: OPEN, y: pc0, t: clock(OPEN), anchor: 1, v: 0 });
+    // a Johannesburg session with no trade: a flat line at the previous close
+    var none = !pts.length; if (none) pts = [{ x: OPEN, y: pc0, t: clock(OPEN), anchor: 1, v: 0 }, { x: 960, y: pc0, t: "16:00", anchor: 1, v: 0 }];
     // volume: the feed gives the running total for the day
     var slots = [], bySlot = {}, run = 0, late = 0;
     pts.forEach(function (p) {
@@ -445,7 +449,7 @@
     var total = run + late, hasVol = total > 0;
     var last = pts[pts.length - 1], pc = d.prev_close, ch = pc ? (last.y / pc - 1) * 100 : d.change_pct;
     var up = ch == null || ch >= 0, col = up ? "#0E8A5F" : "#C0392B";
-    var x0 = Math.min(600, pts[0].x), x1 = late ? Math.max(1000, last.x) : Math.max(870, last.x);
+    var x0 = Math.min(OPEN, pts[0].x), x1 = late ? Math.max(1000, last.x) : Math.max(J ? 970 : 870, last.x);
     var vals = pts.map(function (p) { return p.y; }).concat([pc, d.high, d.low].filter(function (v) { return v != null; }));
     var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals), pad = (hi - lo) * 0.12 || hi * 0.02 || 1;
     lo -= pad; hi += pad;
@@ -454,25 +458,28 @@
     var PB = T + all - VH - head, VT = PB + head, VB = h - B;   // price bottom, volume top and bottom
     var X = function (m) { return L + (m - x0) / (x1 - x0) * (w - L - R); };
     var Y = function (v) { return T + (hi - v) / (hi - lo) * (PB - T); };
-    var vmax = (run || total) * (late ? 1.3 : 1.12);
+    // day end volume small enough to sit on the same scale: draw it at its true height, with no break marks
+    var fits = late > 0 && run > 0 && total <= run * 1.25;
+    var vmax = fits ? total * 1.1 : (run || total) * (late ? 1.3 : 1.12);
     var YV = function (v) { return VB - v / vmax * (VB - VT); };
     function txt(x, y, s, size, fill, extra) { return '<text x="' + x + '" y="' + y + '" font-size="' + size + '" fill="' + fill + '"' + (extra || "") + '>' + s + '</text>'; }
     var sub = 'Updated ' + last.t + ' · ' + (/StockBubbles/.test(d.source || "") ? "NGX trades" : d.source && d.source !== "NGN Market" ? d.source : "NGN Market") +
       (d.high != null ? ' · Day range ₦' + fmtN(d.low) + ' to ₦' + fmtN(d.high) : "");
+    if (J) sub = none ? "No Oando shares traded in Johannesburg on this day" : (function (z) { return z.length ? "Last timed trade " + z[z.length - 1].t + " Lagos time · " : ""; })(d.points.filter(function (p) { return !p.s; })) + "JSE, delayed" + (d.high !== d.low ? " · Day range " + cur(d.low) + " to " + cur(d.high) : "");
     var o = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '" style="display:block;font-family:Helvetica,Arial,sans-serif;touch-action:pinch-zoom;user-select:none;-webkit-user-select:none;cursor:crosshair">';
     o += '<defs><pattern id="vstripe" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#0B72C4"/><rect width="2.5" height="6" fill="#fff"/></pattern></defs>';
     o += '<rect x="0" y="0" width="' + w + '" height="' + h + '" fill="#fff"/>';
-    o += txt(L, fs * 1.3, 'OANDO ₦' + fmtN(last.y) + (ch != null ? ' <tspan fill="' + col + '" font-size="' + fs + '">' + (ch >= 0 ? "+" : "") + ch.toFixed(2) + '%</tspan>' : ""), fs * 1.15, "#2E3092", ' font-weight="800"');
+    o += txt(L, fs * 1.3, 'OANDO ' + cur(last.y) + (ch != null ? ' <tspan fill="' + col + '" font-size="' + fs + '">' + (ch >= 0 ? "+" : "") + ch.toFixed(2) + '%</tspan>' : ""), fs * 1.15, "#2E3092", ' font-weight="800"');
     o += '<g class="sub">' + txt(L, fs * 2.6, sub, fs * 0.8, "#6B6E80") + '</g>';
     for (var i = 0; i <= 4; i++) {
       var v = lo + (hi - lo) * i / 4, yy = Y(v);
       o += '<line x1="' + L + '" x2="' + (w - R) + '" y1="' + yy + '" y2="' + yy + '" stroke="#EEF0F6"/>';
-      o += txt(w - R + 6, yy + fs * 0.3, fmtN(v), fs * 0.8, "#6B6E80");
+      o += txt(w - R + 6, yy + fs * 0.3, num(v), fs * 0.8, "#6B6E80");
     }
     for (var m = Math.ceil(x0 / 60) * 60; m <= x1; m += 60) o += txt(X(m), h - fs * 0.6, (m / 60) + ':00', fs * 0.8, "#6B6E80", ' text-anchor="middle"');
     if (pc != null) {
       o += '<line x1="' + L + '" x2="' + (w - R) + '" y1="' + Y(pc) + '" y2="' + Y(pc) + '" stroke="#9A9CAB" stroke-dasharray="4 4"/>';
-      o += txt(L + 4, Y(pc) - 5, 'Prev close ₦' + fmtN(pc), fs * 0.75, "#6B6E80");
+      o += txt(L + 4, Y(pc) - 5, 'Prev close ' + cur(pc), fs * 0.75, "#6B6E80");
     }
     // a price holds until the next trade changes it, so draw steps: a sloped line would show the move before it happened
     var line = pts.map(function (p, n) { var s = X(p.x).toFixed(1), q = n ? X(p.x).toFixed(1) + "," + Y(pts[n - 1].y).toFixed(1) + " " : ""; return q + s + "," + Y(p.y).toFixed(1); }).join(" ");
@@ -480,14 +487,14 @@
     o += '<polyline points="' + line + '" fill="none" stroke="' + col + '" stroke-width="2.4" stroke-linejoin="round"/>';
     o += '<circle cx="' + X(last.x) + '" cy="' + Y(last.y) + '" r="5" fill="' + col + '" stroke="#fff" stroke-width="2"/>';
     o += '<rect x="' + (w - R + 2) + '" y="' + (Y(last.y) - fs * 0.75) + '" width="' + (R - 4) + '" height="' + (fs * 1.5) + '" rx="3" fill="' + col + '"/>';
-    o += txt(w - R / 2, Y(last.y) + fs * 0.3, fmtN(last.y), fs * 0.8, "#fff", ' text-anchor="middle" font-weight="700"');
+    o += txt(w - R / 2, Y(last.y) + fs * 0.3, num(last.y), fs * 0.8, "#fff", ' text-anchor="middle" font-weight="700"');
     if (hasVol) {
       var ty = PB + fs * 1.3;
       o += txt(L, ty, 'Volume traded: ' + mil(total) + ' shares', fs * 0.9, "#2E3092", ' font-weight="700"');
       if (late) {
         var ky = w < 430 ? ty + fs * 1.3 : ty, kx = w < 430 ? L : w - R - fs * 16;
         o += '<rect x="' + kx + '" y="' + (ky - fs * 0.72) + '" width="' + (fs * 0.8) + '" height="' + (fs * 0.8) + '" fill="url(#vstripe)"/>';
-        var lt = 'Added at day end: ' + mil(late), nx2 = kx + fs * 1.1 + lt.length * fs * 0.42 + fs;
+        var lt = (J ? 'Time not given: ' : 'Added at day end: ') + mil(late), nx2 = kx + fs * 1.1 + lt.length * fs * 0.42 + fs;
         o += txt(kx + fs * 1.1, ky, lt, fs * 0.8, "#3A3D5C");
         o += '<rect x="' + nx2 + '" y="' + (ky - fs * 0.72) + '" width="' + (fs * 0.8) + '" height="' + (fs * 0.8) + '" fill="#2E3092"/>' + txt(nx2 + fs * 1.1, ky, 'Day total', fs * 0.8, "#3A3D5C");
       }
@@ -518,8 +525,14 @@
       if (late) {
         var cut = function (x, wd) { var cy = VT + (VB - VT) * 0.12; return '<line x1="' + (x - 2) + '" x2="' + (x + wd + 2) + '" y1="' + (cy + 3) + '" y2="' + (cy - 3) + '" stroke="#fff" stroke-width="4"/>'; };
         var lw = Math.max(5, X(x0 + 14) - X(x0)), a = X(961), t = X(981);
-        o += '<rect x="' + a + '" y="' + VT + '" width="' + lw + '" height="' + (YV(run) - VT) + '" fill="url(#vstripe)"/>' + cut(a, lw);
-        o += '<rect x="' + t + '" y="' + VT + '" width="' + lw + '" height="' + (VB - VT) + '" fill="#2E3092"/>' + cut(t, lw);
+        if (fits) {
+          var tt = YV(total);
+          o += '<rect x="' + a + '" y="' + tt + '" width="' + lw + '" height="' + Math.max(2, YV(run) - tt) + '" fill="url(#vstripe)"/>';
+          o += '<rect x="' + t + '" y="' + tt + '" width="' + lw + '" height="' + (VB - tt) + '" fill="#2E3092"/>';
+        } else {
+          o += '<rect x="' + a + '" y="' + VT + '" width="' + lw + '" height="' + (YV(run) - VT) + '" fill="url(#vstripe)"/>' + cut(a, lw);
+          o += '<rect x="' + t + '" y="' + VT + '" width="' + lw + '" height="' + (VB - VT) + '" fill="#2E3092"/>' + cut(t, lw);
+        }
       }
     }
     o += '<g class="xh" style="pointer-events:none"></g></svg>';
@@ -549,10 +562,10 @@
       var cx = X(m), cy = Y(p.y), s = '<line x1="' + cx + '" x2="' + cx + '" y1="' + T + '" y2="' + VB + '" stroke="#2E3092" stroke-dasharray="3 3"/>';
       s += '<line x1="' + L + '" x2="' + (w - R) + '" y1="' + cy + '" y2="' + cy + '" stroke="#2E3092" stroke-dasharray="3 3"/>';
       s += '<circle cx="' + cx + '" cy="' + cy + '" r="6" fill="#2E3092" stroke="#fff" stroke-width="2"/>';
-      s += tag(w - R / 2, cy, fmtN(p.y), R - 4);
+      s += tag(w - R / 2, cy, num(p.y), R - 4);
       s += tag(Math.max(L + fs * 1.8, Math.min(w - R - fs * 1.8, cx)), h - fs * 0.95, clock(m), fs * 3.4);
       s += '<rect x="0" y="' + (fs * 1.7) + '" width="' + w + '" height="' + (fs * 1.45) + '" fill="#fff"/>';
-      s += txt(L, fs * 2.75, 'At ' + clock(m) + ' the price was ₦' + fmtN(p.y) + (p.v ? (w < 430 ? ' · ' + mil(p.v) + ' traded' : ' · ' + mil(p.v) + ' shares traded by then') : ""), fs * 0.95, "#2E3092", ' font-weight="800"');
+      s += txt(L, fs * 2.75, 'At ' + clock(m) + ' the price was ' + cur(p.y) + (p.v ? (w < 430 ? ' · ' + mil(p.v) + ' traded' : ' · ' + mil(p.v) + ' shares traded by then') : ""), fs * 0.95, "#2E3092", ' font-weight="800"');
       subEl.style.display = "none"; xh.innerHTML = s;
     }
     function pick(e) {

@@ -208,6 +208,81 @@ def yahoo_live(sym):
     return {d: round(price, 2)}
 
 
+# ---- Oando on the Johannesburg Stock Exchange (secondary listing, code OAO). Prices are in South African cents.
+JSE_DIR = os.path.join(ROOT, "data", "intraday", "jse")
+
+
+def yahoo_chart(sym, query):
+    last = None
+    for host in ("query1", "query2"):
+        try:
+            return jget("https://%s.finance.yahoo.com/v8/finance/chart/%s?%s" % (host, urllib.parse.quote(sym), query))["chart"]["result"][0]
+        except Exception as e:
+            last = e
+    raise last
+
+
+def src_jse(span="5Y"):
+    """Daily rows {date: [open, high, low, close, volume]} from stockanalysis, the same source as the NGX history.
+    A session with no trade keeps the last price and has volume 0. Yahoo's daily series is not used: on 28 Dec 2026 it
+    missed the trades of 23 and 24 December and gave some prices in rand (0.14) instead of cents (14)."""
+    out = {}
+    for r in jget("https://stockanalysis.com/api/symbol/a/JSE-OAO/history?range=%s&period=Daily" % span)["data"]:
+        c = num(r.get("c"))
+        if c and c > 0:
+            k = 100 if c < 1 else 1   # a price in rand
+            out[r["t"][:10]] = [round(v * k, 2) if v else None for v in (num(r.get("o")), num(r.get("h")), num(r.get("l")), c)] + [num(r.get("v")) or 0]
+    return out
+
+
+def jse_trades(cache, span="5d"):
+    """Times of the trades from Yahoo's 5 minute chart, one file per session: data/intraday/jse/<date>.json, in Lagos time.
+    The file has the same shape as the NGX one. Yahoo does not carry every trade, so the day's close and volume come from
+    the daily series: when they show more than the timed trades, one closing point tagged "s": "n" holds the difference
+    (at 16:00, the end of the session, or at the time it was first seen on the day itself). No trade: an empty list."""
+    res = yahoo_chart("OAO.JO", "interval=5m&range=" + span)
+    q, daily, now, days = res["indicators"]["quote"][0], cache.get("jse", {}), datetime.now(WAT), {}
+    for i, ts in enumerate(res.get("timestamp") or []):
+        at = datetime.fromtimestamp(ts - ts % 300, WAT)
+        day = days.setdefault(at.date().isoformat(), {})
+        c, v = q["close"][i], q["volume"][i] or 0
+        if c and v:
+            t = at.strftime("%H:%M")
+            day[t] = [round(c * 100 if c < 1 else c, 2), day.get(t, [0, 0])[1] + v]
+    os.makedirs(JSE_DIR, exist_ok=True)
+    n = 0
+    for d, x in days.items():
+        path = os.path.join(JSE_DIR, d + ".json")
+        try:
+            with open(path, encoding="utf-8") as f:
+                old = json.load(f)
+        except (OSError, ValueError):
+            old = {}
+        seen, pts = 0, []
+        for t, (c, v) in sorted(x.items()):
+            seen += v
+            pts.append({"t": t, "p": c, "v": seen})
+        row = daily.get(d)
+        if row and row[4] and (row[4] > seen or not pts or pts[-1]["p"] != row[3]):
+            done = d < now.date().isoformat() or now.hour >= 16
+            t = "16:00" if done else (now - timedelta(minutes=now.minute % 5)).strftime("%H:%M")
+            was = [p for p in old.get("points", []) if p.get("s") == "n" and p["p"] == row[3] and p["v"] == max(row[4], seen)]
+            if was and not done:
+                t = was[0]["t"]
+            if not pts or t > pts[-1]["t"]:
+                pts.append({"t": t, "p": row[3], "v": max(row[4], seen), "s": "n"})
+        before = [k for k in daily if k < d]
+        out = {"symbol": "OAO", "market": "JSE", "date": d, "source": "JSE trades", "points": pts,
+               "prev_close": daily[max(before)][3] if before else None,
+               "high": max(p["p"] for p in pts) if pts else None, "low": min(p["p"] for p in pts) if pts else None,
+               "updated": "%s %s %d" % (pts[-1]["t"], rd(pts[-1]["p"], 2), pts[-1]["v"]) if pts else "none"}
+        if out != old:
+            n += 1
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(out, f, separators=(",", ":"))
+    return {"files": n, "sessions": len(days)}
+
+
 PEERS = [("GENL.L", "Genel", "LSE", 1), ("SEPL.L", "Seplat LSE", "LSE", 3), ("TLW.L", "Tullow", "LSE", 6), ("OAO.JO", "Oando JSE", "JSE", 7),
          ("ENQ.L", "EnQuest", "LSE", 9), ("KOS", "Kosmos", "NYSE", 10), ("HBR.L", "Harbour", "LSE", 11), ("MER.TO", "Meren", "TSX", 12)]
 
@@ -352,6 +427,8 @@ def build(cache):
     peers = []  # (peer, venue, currency, isOando, {date: close})
     for sym, name, venue, _ in PEERS:
         p = g("peer_" + name)
+        if name == "Oando JSE" and g("jse"):   # same series as the JSE view of the Share Price page
+            p = {d: v[3] for d, v in g("jse").items()}
         if p:
             peers.append((name, venue, g("peer_cur_" + name).get("cur", ""), 0, p))
     peers.append(("Seplat NGX", "NGX", "NGN", 0, g("ngx_seplat")))
@@ -365,8 +442,12 @@ def build(cache):
     sh = g("snapshot").get("shares")
     sec11 = rd(sh, 3) if sh else ""
     sections = [R.join(s) for s in (sec0, sec1, sec2, sec3, sec4, sec5, sec6, sec7, sec8, sec9, sec10)] + [sec11]
+    # added at the end so the first 12 sections keep their places: Oando on the JSE (cents) and rand per dollar
+    sec12 = [F.join([d, rd(v[1], 2), rd(v[2], 2), rd(v[3], 2), rd(v[4], 0)]) for d, v in sorted(g("jse").items()) if d >= "2024-01-01"]
+    sec13 = [d + F + rd(v, 4) for d, v in sorted(g("usdzar").items()) if d >= "2024-01-01"]
+    sections += [R.join(sec12), R.join(sec13)]
     counts = {"share_price": len(sec0), "brent": len(sec1), "wti": len(sec2), "fx": len(sec3), "reserves": len(sec4), "mpr": len(sec5),
-              "inflation": len(sec6), "peers": len(sec9), "peer_prices": len(sec10)}
+              "inflation": len(sec6), "peers": len(sec9), "jse": len(sec12), "usdzar": len(sec13), "peer_prices": len(sec10)}
     return S.join(sections), counts
 
 
@@ -379,6 +460,8 @@ def main():
     if "--ticks" in sys.argv:  # Brent and WTI latest price (used every few minutes in office hours)
         run("brent", cache, lambda: yahoo_live("BZ=F"))
         run("wti", cache, lambda: yahoo_live("CL=F"))
+        run("jse", cache, lambda: src_jse("1M"))
+        run("jse_trades", cache, lambda: jse_trades(cache), merge=False)
         return finish(cache)
     if "--fx" in sys.argv:  # official CBN exchange rate (published once a day, so checked every 15 minutes)
         run("fx", cache, src_fx)
@@ -394,6 +477,9 @@ def main():
     run("ngx_index", cache, src_ngx_index)
     run("brent", cache, src_yahoo_commodity("BZ=F"))
     run("wti", cache, src_yahoo_commodity("CL=F"))
+    run("jse", cache, src_jse)
+    run("jse_trades", cache, lambda: jse_trades(cache, "60d" if "--backfill" in sys.argv else "5d"), merge=False)
+    run("usdzar", cache, src_yahoo_commodity("ZAR=X"))
     run("fx", cache, src_fx)
     run("reserves", cache, src_reserves)
     run("inflation", cache, src_inflation)
