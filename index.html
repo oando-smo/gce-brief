@@ -383,12 +383,21 @@
     // From 1 December 2026 the chart is always our own recorded one; TradingView only serves dates up to 30 November 2026
     var useOwn = /^\d{4}-\d{2}-\d{2}$/.test(s.dt || "") && s.dt > "2026-11-30";
     var jse = s.mk === "JSE", day = intraday(s.dt, s.td, jse), has = day && day.points && (day.points.length >= 1 || (jse && day.prev_close != null)), own = useOwn || jse || (day && day.points && day.points.length >= 2);
+    // No prices for that day (a holiday, a weekend, or before the first trade): show the last recorded session instead of
+    // an empty card, and tell the report so the card's title names that session
+    var back = null, wait = false;
+    if (own && !has) {
+      wait = !loaded(s.dt, jse);
+      if (!wait) { back = lastSession(s.dt, s.td, jse); wait = back === "wait"; if (wait) back = null; }
+      if (back) { day = back; has = true; }
+    }
+    try { rec.el.contentWindow.__glLast = back ? { k: (jse ? "JSE" : "NGX") + s.dt, d: back.date } : null; } catch (err) {}
     var ic = document.getElementById("ich");
     if (own) {
       if (!ic) { ic = document.createElement("div"); ic.id = "ich"; lvs.appendChild(ic); }
       sized(ic); ic.style.display = "block";
       if (has) drawIntra(ic, day, W / z, H / z);
-      else { var msg = '<div style="height:100%;display:flex;align-items:center;justify-content:center;font:600 ' + Math.round(Math.max(13, Math.min(18, (W / z) / 34))) + 'px Helvetica,Arial,sans-serif;color:#6B6E80;text-align:center;padding:0 16px">' + (day === null && IDAY[(jse ? "jse/" : "") + s.dt] && IDAY[(jse ? "jse/" : "") + s.dt].busy ? "Loading prices..." : "No OANDO " + (jse ? "JSE " : "") + "prices recorded yet for " + s.dt + ".") + '</div>'; if (ic._key !== msg) { ic._key = msg; ic.innerHTML = msg; } }
+      else { var msg = '<div style="height:100%;display:flex;align-items:center;justify-content:center;font:600 ' + Math.round(Math.max(13, Math.min(18, (W / z) / 34))) + 'px Helvetica,Arial,sans-serif;color:#6B6E80;text-align:center;padding:0 16px">' + (wait ? "Loading prices..." : "No OANDO " + (jse ? "JSE " : "") + "prices recorded yet for " + s.dt + ".") + '</div>'; if (ic._key !== msg) { ic._key = msg; ic.innerHTML = msg; } }
       var tf = lvs.querySelector("iframe"); if (tf) tf.style.display = "none";
     } else {
       if (ic) ic.style.display = "none";
@@ -412,9 +421,23 @@
       fetch("data/intraday/" + ky + ".json?t=" + now, { cache: "no-store" })
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (d) { e.data = d; e.key = ""; }, function () {})
-        .then(function () { e.busy = false; placeLive(); });
+        .then(function () { e.busy = false; e.done = true; placeLive(); });
     }
     return e.data;
+  }
+  function loaded(dt, jse) { var e = IDAY[(jse ? "jse/" : "") + dt]; return !!(e && e.done); }
+  // the latest recorded day before dt, looking back up to two weeks: its data, "wait" while a file is loading, or null
+  function lastSession(dt, td, jse) {
+    var t = Date.parse(dt + "T12:00:00Z");
+    for (var n = 1; n <= 14; n++) {
+      var x = new Date(t - n * 864e5), wd = x.getUTCDay(), q = x.toISOString().slice(0, 10);
+      if (wd === 0 || wd === 6) continue;
+      if (!jse && q <= "2026-11-30") return null;
+      var d = intraday(q, td, jse);
+      if (d && d.points && (d.points.length || (jse && d.prev_close != null))) return d;
+      if (!loaded(q, jse)) return "wait";
+    }
+    return null;
   }
   function fmtN(v) { return v == null ? "" : v.toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
   function cents(v) { return v == null ? "" : String(Math.round(v * 10) / 10); }   // the JSE quotes Oando in South African cents
