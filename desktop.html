@@ -517,7 +517,7 @@
       if (late) {
         var ky = w < 430 ? ty + fs * 1.3 : ty, kx = w < 430 ? L : w - R - fs * 16;
         o += '<rect x="' + kx + '" y="' + (ky - fs * 0.72) + '" width="' + (fs * 0.8) + '" height="' + (fs * 0.8) + '" fill="url(#vstripe)"/>';
-        var lt = (J ? 'Time not given: ' : 'Added at day end: ') + mil(late), nx2 = kx + fs * 1.1 + lt.length * fs * 0.42 + fs;
+        var lt = (J || !run ? 'Time not given: ' : 'Added at day end: ') + mil(late), nx2 = kx + fs * 1.1 + lt.length * fs * 0.42 + fs;
         o += txt(kx + fs * 1.1, ky, lt, fs * 0.8, "#3A3D5C");
         o += '<rect x="' + nx2 + '" y="' + (ky - fs * 0.72) + '" width="' + (fs * 0.8) + '" height="' + (fs * 0.8) + '" fill="#2E3092"/>' + txt(nx2 + fs * 1.1, ky, 'Day total', fs * 0.8, "#3A3D5C");
       }

@@ -147,6 +147,8 @@ def src_live():
     r = stockbubbles_row()
     t = r["TradeDate"]
     d = date(t[0], t[1], t[2]).isoformat()
+    if not num(r.get("Volume")):   # the feed moves to the new date on a public holiday too, with the old price and no volume
+        raise RuntimeError("no OANDO trade on " + d)
     return {d: [num(r.get("Open")), num(r.get("High")), num(r.get("Low")), num(r.get("LastPrice")), num(r.get("Volume"))]}
 
 
@@ -394,6 +396,8 @@ def build(cache):
     for d, c in g("ngx").items():
         sp.setdefault(d, dict(o=None, h=None, l=None, c=c, v=None))
     for d, v in g("live").items():  # the live NGX feed is the freshest, so it wins for the dates it covers
+        if not v[4]:   # no shares traded, so it was not a session (1 Jan 2027 was saved this way)
+            continue
         sp[d] = dict(o=v[0], h=v[1], l=v[2], c=v[3], v=v[4])
     sp = {d: x for d, x in sp.items() if x["c"] is not None}
 
