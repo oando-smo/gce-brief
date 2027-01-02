@@ -90,6 +90,39 @@ if upd.date() != now.date():
     print("Last trade", upd.isoformat(), "is not today; nothing to record")
     sys.exit(0)
 
+
+
+def last_session():
+    """The latest recorded day before today, or None."""
+    folder = os.path.join("data", "intraday")
+    days = sorted(f for f in os.listdir(folder) if f.endswith(".json") and f[:-5] < now.strftime("%Y-%m-%d")) if os.path.isdir(folder) else []
+    for name in reversed(days):
+        try:
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                d = json.load(f)
+            if d.get("points"):
+                return d
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+# No trade today: a public holiday, or before the first trade
+if snap["volume"] is not None and snap["volume"] <= 0:
+    print("No OANDO shares traded today; nothing to record")
+    sys.exit(0)
+# NGN Market stamps its own update time, not the time of a trade, so on a day without trading it sends the last
+# session again under today's date. On 1 Jan 2027 (a public holiday) that put all of 31 December's volume at 16:00.
+if snap["source"] == "NGN Market":
+    was = last_session()
+    if was:
+        end = was["points"][-1]
+        same_volume = snap["volume"] is not None and snap["volume"] == end.get("v")
+        old_base = snap["prev_close"] is not None and snap["prev_close"] == was.get("prev_close") and snap["prev_close"] != end.get("p")
+        if same_volume or old_base:
+            print("NGN Market is still sending the session of", was.get("date"), "; nothing to record")
+            sys.exit(0)
+
 path = os.path.join("data", "intraday", now.strftime("%Y-%m-%d") + ".json")
 day = {"symbol": SYMBOL, "date": now.strftime("%Y-%m-%d"), "source": snap["source"], "points": []}
 if os.path.exists(path):
